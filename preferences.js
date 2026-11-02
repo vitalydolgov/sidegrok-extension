@@ -59,3 +59,34 @@ hidePanelBox.addEventListener("change", () => {
       console.error("Failed to store the bottom panel preference", error);
     });
 });
+
+const displayUsageBox = document.getElementById("display-usage");
+let displayUsagePreferenceLoaded = false;
+
+function showDisplayUsage(shown) {
+  displayUsageBox.checked = shown;
+}
+
+browser.storage.local.get(DISPLAY_USAGE_KEY).then((stored) => {
+  if (displayUsagePreferenceLoaded) {
+    return;
+  }
+  showDisplayUsage(stored[DISPLAY_USAGE_KEY] !== false);
+});
+
+browser.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local" || !Object.hasOwn(changes, DISPLAY_USAGE_KEY)) {
+    return;
+  }
+  displayUsagePreferenceLoaded = true;
+  showDisplayUsage(changes[DISPLAY_USAGE_KEY].newValue !== false);
+});
+
+displayUsageBox.addEventListener("change", () => {
+  displayUsagePreferenceLoaded = true;
+  browser.storage.local
+    .set({ [DISPLAY_USAGE_KEY]: displayUsageBox.checked })
+    .catch((error) => {
+      console.error("Failed to store the usage preference", error);
+    });
+});

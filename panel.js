@@ -7,8 +7,11 @@
   const BOOT_KEY = "sidegrok-restore";
 
   let panelHost = null;
+  let panelShadow = null;
   let hideBottomPanel = false;
   let hideBottomPanelKnown = false;
+  let displayUsage = true;
+  let displayUsageKnown = false;
   let panelActive = false;
   let lastReportedUrl = "";
   let track = true;
@@ -43,6 +46,21 @@
     document.documentElement.appendChild(style);
   }
 
+  function syncUsage() {
+    if (!panelShadow || !panelHost || !panelHost.isConnected) {
+      return;
+    }
+    if (!displayUsageKnown || !displayUsage) {
+      unmountUsage();
+      return;
+    }
+    // mountUsage replaces an existing readout and starts another fetch.
+    if (panelShadow.querySelector(".usage")) {
+      return;
+    }
+    mountUsage(panelShadow);
+  }
+
   function ensurePanel() {
     if (!hideBottomPanelKnown) {
       return;
@@ -52,6 +70,7 @@
       return;
     }
     if (panelHost && panelHost.isConnected) {
+      syncUsage();
       return;
     }
     ensureOffsetStyle();
@@ -71,14 +90,16 @@
     const shadow = host.attachShadow({ mode: "closed" });
     document.documentElement.appendChild(host);
     panelHost = host;
+    panelShadow = shadow;
     watchTheme(host);
     mountBotPicker(shadow);
-    mountUsage(shadow);
+    syncUsage();
   }
 
   function removePanel() {
     unmountUsage();
     unmountBotPicker();
+    panelShadow = null;
     if (panelHost) {
       panelHost.remove();
       panelHost = null;
@@ -92,6 +113,14 @@
   function syncBottomPanelSetting(hidden) {
     hideBottomPanel = hidden === true;
     hideBottomPanelKnown = true;
+    if (panelActive) {
+      ensurePanel();
+    }
+  }
+
+  function syncUsageSetting(shown) {
+    displayUsage = shown !== false;
+    displayUsageKnown = true;
     if (panelActive) {
       ensurePanel();
     }
@@ -230,6 +259,22 @@
       return;
     }
     syncBottomPanelSetting(changes[HIDE_BOTTOM_PANEL_KEY].newValue);
+  });
+
+  browser.storage.local.get(DISPLAY_USAGE_KEY).then(
+    (stored) => {
+      syncUsageSetting(stored[DISPLAY_USAGE_KEY]);
+    },
+    () => {
+      syncUsageSetting(true);
+    }
+  );
+
+  browser.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !Object.hasOwn(changes, DISPLAY_USAGE_KEY)) {
+      return;
+    }
+    syncUsageSetting(changes[DISPLAY_USAGE_KEY].newValue);
   });
 
   restoreBotId = captureBootBot();
