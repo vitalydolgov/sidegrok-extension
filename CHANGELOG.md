@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.0 — 2026-11-02
+
+The bottom panel shows weekly usage as a bar. Hide it under Preferences.
+
 ## 1.4.0 — 2026-10-31
 
 - Added search to the bot picker.
