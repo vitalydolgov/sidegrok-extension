@@ -6,8 +6,14 @@ var unmountUsage;
 
 (function () {
   const INTERVAL_MS = 5 * 60 * 1000;
+  const PIE_PX = 18;
+  // Used share sits just off the panel: darker on a light bar, lighter on a dark bar.
+  const USED_FILL = "color-mix(in srgb, var(--background) 92%, var(--text))";
 
   let readout = null;
+  let remainder = null;
+  let wedge = null;
+  let percentText = null;
   let mounted = false;
   let timer = 0;
   let requestId = 0;
@@ -256,19 +262,47 @@ var unmountUsage;
     return bytes;
   }
 
+  function paintPie(percent) {
+    if (percent >= 100) {
+      // An arc that starts and ends at the same point draws nothing, so a full pool is the circle.
+      remainder.setAttribute("fill", USED_FILL);
+      remainder.setAttribute("fill-opacity", "1");
+      wedge.removeAttribute("d");
+      return;
+    }
+    remainder.setAttribute("fill", "var(--text)");
+    remainder.setAttribute("fill-opacity", "1");
+    if (percent <= 0) {
+      wedge.removeAttribute("d");
+      return;
+    }
+    const angle = (percent / 100) * 2 * Math.PI;
+    const large = percent > 50 ? 1 : 0;
+    const x = Math.sin(angle).toFixed(6);
+    const y = (-Math.cos(angle)).toFixed(6);
+    // Sweep 1 is clockwise from 12 o'clock. The SVG group mirrors it to the left.
+    const path = "M 0 0 L 0 -1 A 1 1 0 " + large + " 1 " + x + " " + y + " Z";
+    wedge.setAttribute("d", path);
+  }
+
   function showPercent(percent) {
     if (!readout) {
       return;
     }
     if (typeof percent !== "number" || !Number.isFinite(percent)) {
-      readout.textContent = "";
+      percentText.data = "";
       readout.hidden = true;
+      // display:flex overrides the hidden attribute, so a hidden readout is display:none.
+      readout.style.display = "none";
       readout.removeAttribute("aria-label");
       return;
     }
+    const clamped = Math.min(100, Math.max(0, percent));
     // Math.round is half up once the value is clamped to 0..100.
-    const whole = Math.round(Math.min(100, Math.max(0, percent)));
-    readout.textContent = whole + "%";
+    const whole = Math.round(clamped);
+    percentText.data = whole + "%";
+    paintPie(clamped);
+    readout.style.display = "flex";
     readout.hidden = false;
     readout.setAttribute("aria-label", "Weekly usage, " + whole + " percent");
   }
@@ -316,13 +350,47 @@ var unmountUsage;
     const node = document.createElement("span");
     node.className = "usage";
     node.hidden = true;
+    node.style.display = "none";
     node.style.marginLeft = "auto";
     node.style.flex = "0 0 auto";
+    node.style.alignItems = "center";
+    node.style.gap = "6px";
     node.style.color = "var(--muted-text)";
     node.style.font = "inherit";
     node.style.whiteSpace = "nowrap";
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "-1 -1 2 2");
+    svg.setAttribute("width", String(PIE_PX));
+    svg.setAttribute("height", String(PIE_PX));
+    svg.setAttribute("aria-hidden", "true");
+    svg.style.display = "block";
+    svg.style.width = PIE_PX + "px";
+    svg.style.height = PIE_PX + "px";
+    svg.style.flex = "0 0 auto";
+    svg.style.overflow = "visible";
+    const disc = document.createElementNS(ns, "circle");
+    disc.setAttribute("cx", "0");
+    disc.setAttribute("cy", "0");
+    disc.setAttribute("r", "1");
+    disc.setAttribute("fill", "var(--text)");
+    disc.setAttribute("fill-opacity", "1");
+    const slice = document.createElementNS(ns, "path");
+    slice.setAttribute("fill", USED_FILL);
+    slice.setAttribute("fill-opacity", "1");
+    const mirror = document.createElementNS(ns, "g");
+    mirror.setAttribute("transform", "scale(-1, 1)");
+    mirror.appendChild(disc);
+    mirror.appendChild(slice);
+    svg.appendChild(mirror);
+    const text = document.createTextNode("");
+    node.appendChild(svg);
+    node.appendChild(text);
     bar.appendChild(node);
     readout = node;
+    remainder = disc;
+    wedge = slice;
+    percentText = text;
     mounted = true;
     requestUsage();
     timer = setInterval(requestUsage, INTERVAL_MS);
@@ -339,6 +407,9 @@ var unmountUsage;
       readout.remove();
       readout = null;
     }
+    remainder = null;
+    wedge = null;
+    percentText = null;
     if (currentAbort) {
       currentAbort();
       currentAbort = null;
