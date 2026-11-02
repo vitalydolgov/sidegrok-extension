@@ -6,14 +6,10 @@ var unmountUsage;
 
 (function () {
   const INTERVAL_MS = 5 * 60 * 1000;
-  const PIE_PX = 20;
-  const PIE_R = 9;
-  // Same step toward the icon color: darker on a light panel, lighter on a dark one.
-  const USED_FILL = "color-mix(in srgb, var(--background) 80%, var(--text))";
 
   let readout = null;
-  let remainder = null;
-  let wedge = null;
+  let meter = null;
+  let usedFill = null;
   let hint = null;
   let hintUsed = null;
   let hintReset = null;
@@ -27,7 +23,6 @@ var unmountUsage;
   let settled = false;
   let motionStyle = null;
   let loading = null;
-  let pie = null;
 
   function parseUsagePercent(bytes) {
     if (!bytes || bytes.length === 0) {
@@ -412,14 +407,14 @@ var unmountUsage;
     if (!readout || hasPercent || settled || loading) {
       return;
     }
-    if (pie) {
-      pie.style.display = "none";
+    if (meter) {
+      meter.style.display = "none";
     }
     if (hint) {
       hint.hidden = true;
     }
     loading = usageDots();
-    readout.insertBefore(loading, pie || null);
+    readout.insertBefore(loading, meter || null);
     readout.style.display = "flex";
     readout.hidden = false;
     readout.setAttribute("aria-label", "Loading weekly usage");
@@ -433,7 +428,6 @@ var unmountUsage;
     }
     const style = document.createElement("style");
     style.className = "usage-motion";
-    // The pie disc is also a circle, so the pulse stays on the ellipsis.
     style.textContent = [
       ".usage svg.usage-dots circle {",
       "  fill: currentColor;",
@@ -469,33 +463,31 @@ var unmountUsage;
       "}",
       ".usage:hover .hint, .usage:focus-visible .hint { display: flex; }",
       ".usage .hint[hidden] { display: none !important; }",
+      ".usage-bar {",
+      "  display: block;",
+      "  width: 39px;",
+      "  height: 6px;",
+      "  border-radius: 999px;",
+      "  overflow: hidden;",
+      "  flex: 0 0 auto;",
+      "  background: color-mix(in srgb, var(--background) 80%, var(--text));",
+      "}",
+      ".usage-bar .usage-fill {",
+      "  display: block;",
+      "  height: 100%;",
+      "  width: 0;",
+      "  background: var(--text);",
+      "}",
     ].join("\n");
     shadow.appendChild(style);
     motionStyle = style;
   }
 
-  function paintPie(percent) {
-    const turn = Math.PI * PIE_R;
-    if (percent >= 100 || percent <= 0) {
-      // A full stroke leaves a seam where the dash meets itself, so the circle is the fill.
-      remainder.setAttribute("fill", percent >= 100 ? USED_FILL : "var(--text)");
-      remainder.setAttribute("fill-opacity", "1");
-      wedge.setAttribute("stroke", "none");
-      wedge.removeAttribute("stroke-dasharray");
+  function paintBar(percent) {
+    if (!usedFill) {
       return;
     }
-    // The disc is the used share. What remains is a stroke on the same circle,
-    // so the rim is one curve instead of a second arc.
-    remainder.setAttribute("fill", USED_FILL);
-    remainder.setAttribute("fill-opacity", "1");
-    const remain = ((100 - percent) / 100) * turn;
-    const used = turn - remain;
-    const remainText = remain.toFixed(4);
-    const usedText = used.toFixed(4);
-    wedge.setAttribute("stroke", "var(--text)");
-    wedge.setAttribute("stroke-dasharray", remainText + " " + usedText);
-    // Offset by the dash so the gap, the used share, starts at 12 o'clock.
-    wedge.setAttribute("stroke-dashoffset", remainText);
+    usedFill.style.width = percent + "%";
   }
 
   function calendarDaysUntil(resetAt) {
@@ -541,8 +533,8 @@ var unmountUsage;
       if (hintReset) {
         hintReset.textContent = "";
       }
-      if (pie) {
-        pie.style.display = "none";
+      if (meter) {
+        meter.style.display = "none";
       }
       readout.hidden = true;
       // display:flex overrides the hidden attribute, so a hidden readout is display:none.
@@ -553,8 +545,8 @@ var unmountUsage;
     hasPercent = true;
     settled = true;
     clearLoading();
-    if (pie) {
-      pie.style.display = "block";
+    if (meter) {
+      meter.style.display = "block";
     }
     const clamped = Math.min(100, Math.max(0, percent));
     // Math.round is half up once the value is clamped to 0..100.
@@ -571,7 +563,7 @@ var unmountUsage;
     if (hint) {
       hint.hidden = false;
     }
-    paintPie(clamped);
+    paintBar(clamped);
     readout.style.display = "flex";
     readout.hidden = false;
     readout.setAttribute("aria-label", reset ? used + ", " + reset : used);
@@ -590,7 +582,7 @@ var unmountUsage;
     activeId = id;
     const request = fetchUsageFrame();
     currentAbort = request.abort;
-    // A refresh keeps the pie already on screen. The ellipsis is only
+    // A refresh keeps the bar already on screen. The ellipsis is only
     // while that readout is still empty.
     showLoading();
     request.promise.then(function (body) {
@@ -638,45 +630,12 @@ var unmountUsage;
     node.style.color = "var(--muted-text)";
     node.style.font = "inherit";
     node.style.whiteSpace = "nowrap";
-    const ns = "http://www.w3.org/2000/svg";
-    const svg = document.createElementNS(ns, "svg");
-    // 1 user unit is 1px. The circle is inset by 1px so its rim is not clipped.
-    svg.setAttribute("viewBox", "-10 -10 20 20");
-    svg.setAttribute("width", String(PIE_PX));
-    svg.setAttribute("height", String(PIE_PX));
-    svg.setAttribute("shape-rendering", "geometricPrecision");
-    svg.setAttribute("aria-hidden", "true");
-    svg.style.display = "block";
-    svg.style.width = PIE_PX + "px";
-    svg.style.height = PIE_PX + "px";
-    svg.style.flex = "0 0 auto";
-    svg.style.overflow = "visible";
-    const defs = document.createElementNS(ns, "defs");
-    const clip = document.createElementNS(ns, "clipPath");
-    clip.setAttribute("id", "sidegrok-usage-pie");
-    const clipCircle = document.createElementNS(ns, "circle");
-    clipCircle.setAttribute("r", String(PIE_R));
-    clip.appendChild(clipCircle);
-    defs.appendChild(clip);
-    svg.appendChild(defs);
-    const disc = document.createElementNS(ns, "circle");
-    disc.setAttribute("r", String(PIE_R));
-    disc.setAttribute("fill", "var(--text)");
-    disc.setAttribute("fill-opacity", "1");
-    const slice = document.createElementNS(ns, "circle");
-    slice.setAttribute("r", String(PIE_R / 2));
-    slice.setAttribute("fill", "none");
-    slice.setAttribute("stroke", "none");
-    slice.setAttribute("stroke-width", String(PIE_R + 2));
-    slice.setAttribute("stroke-linecap", "butt");
-    // Clockwise from 12 o'clock. The group below mirrors that to the left.
-    slice.setAttribute("transform", "rotate(-90)");
-    slice.setAttribute("clip-path", "url(#sidegrok-usage-pie)");
-    const mirror = document.createElementNS(ns, "g");
-    mirror.setAttribute("transform", "scale(-1, 1)");
-    mirror.appendChild(disc);
-    mirror.appendChild(slice);
-    svg.appendChild(mirror);
+    const track = document.createElement("span");
+    track.className = "usage-bar";
+    track.setAttribute("aria-hidden", "true");
+    const fill = document.createElement("span");
+    fill.className = "usage-fill";
+    track.appendChild(fill);
     const tip = document.createElement("span");
     tip.className = "hint";
     tip.hidden = true;
@@ -684,13 +643,12 @@ var unmountUsage;
     const reset = document.createElement("span");
     tip.appendChild(used);
     tip.appendChild(reset);
-    node.appendChild(svg);
+    node.appendChild(track);
     node.appendChild(tip);
     bar.appendChild(node);
     readout = node;
-    pie = svg;
-    remainder = disc;
-    wedge = slice;
+    meter = track;
+    usedFill = fill;
     hint = tip;
     hintUsed = used;
     hintReset = reset;
@@ -705,7 +663,7 @@ var unmountUsage;
     hasPercent = false;
     settled = false;
     loading = null;
-    pie = null;
+    meter = null;
     if (timer) {
       clearInterval(timer);
       timer = 0;
@@ -714,8 +672,7 @@ var unmountUsage;
       readout.remove();
       readout = null;
     }
-    remainder = null;
-    wedge = null;
+    usedFill = null;
     hint = null;
     hintUsed = null;
     hintReset = null;
