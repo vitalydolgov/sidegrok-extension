@@ -6,9 +6,10 @@ var unmountUsage;
 
 (function () {
   const INTERVAL_MS = 5 * 60 * 1000;
-  const PIE_PX = 18;
-  // Used share sits just off the panel: darker on a light bar, lighter on a dark bar.
-  const USED_FILL = "color-mix(in srgb, var(--background) 92%, var(--text))";
+  const PIE_PX = 20;
+  const PIE_R = 9;
+  // Same step toward the icon color: darker on a light panel, lighter on a dark one.
+  const USED_FILL = "color-mix(in srgb, var(--background) 80%, var(--text))";
 
   let readout = null;
   let remainder = null;
@@ -474,26 +475,27 @@ var unmountUsage;
   }
 
   function paintPie(percent) {
-    if (percent >= 100) {
-      // An arc that starts and ends at the same point draws nothing, so a full pool is the circle.
-      remainder.setAttribute("fill", USED_FILL);
+    const turn = Math.PI * PIE_R;
+    if (percent >= 100 || percent <= 0) {
+      // A full stroke leaves a seam where the dash meets itself, so the circle is the fill.
+      remainder.setAttribute("fill", percent >= 100 ? USED_FILL : "var(--text)");
       remainder.setAttribute("fill-opacity", "1");
-      wedge.removeAttribute("d");
+      wedge.setAttribute("stroke", "none");
+      wedge.removeAttribute("stroke-dasharray");
       return;
     }
-    remainder.setAttribute("fill", "var(--text)");
+    // The disc is the used share. What remains is a stroke on the same circle,
+    // so the rim is one curve instead of a second arc.
+    remainder.setAttribute("fill", USED_FILL);
     remainder.setAttribute("fill-opacity", "1");
-    if (percent <= 0) {
-      wedge.removeAttribute("d");
-      return;
-    }
-    const angle = (percent / 100) * 2 * Math.PI;
-    const large = percent > 50 ? 1 : 0;
-    const x = Math.sin(angle).toFixed(6);
-    const y = (-Math.cos(angle)).toFixed(6);
-    // Sweep 1 is clockwise from 12 o'clock. The SVG group mirrors it to the left.
-    const path = "M 0 0 L 0 -1 A 1 1 0 " + large + " 1 " + x + " " + y + " Z";
-    wedge.setAttribute("d", path);
+    const remain = ((100 - percent) / 100) * turn;
+    const used = turn - remain;
+    const remainText = remain.toFixed(4);
+    const usedText = used.toFixed(4);
+    wedge.setAttribute("stroke", "var(--text)");
+    wedge.setAttribute("stroke-dasharray", remainText + " " + usedText);
+    // Offset by the dash so the gap, the used share, starts at 12 o'clock.
+    wedge.setAttribute("stroke-dashoffset", remainText);
   }
 
   function calendarDaysUntil(resetAt) {
@@ -638,24 +640,38 @@ var unmountUsage;
     node.style.whiteSpace = "nowrap";
     const ns = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(ns, "svg");
-    svg.setAttribute("viewBox", "-1 -1 2 2");
+    // 1 user unit is 1px. The circle is inset by 1px so its rim is not clipped.
+    svg.setAttribute("viewBox", "-10 -10 20 20");
     svg.setAttribute("width", String(PIE_PX));
     svg.setAttribute("height", String(PIE_PX));
+    svg.setAttribute("shape-rendering", "geometricPrecision");
     svg.setAttribute("aria-hidden", "true");
     svg.style.display = "block";
     svg.style.width = PIE_PX + "px";
     svg.style.height = PIE_PX + "px";
     svg.style.flex = "0 0 auto";
     svg.style.overflow = "visible";
+    const defs = document.createElementNS(ns, "defs");
+    const clip = document.createElementNS(ns, "clipPath");
+    clip.setAttribute("id", "sidegrok-usage-pie");
+    const clipCircle = document.createElementNS(ns, "circle");
+    clipCircle.setAttribute("r", String(PIE_R));
+    clip.appendChild(clipCircle);
+    defs.appendChild(clip);
+    svg.appendChild(defs);
     const disc = document.createElementNS(ns, "circle");
-    disc.setAttribute("cx", "0");
-    disc.setAttribute("cy", "0");
-    disc.setAttribute("r", "1");
+    disc.setAttribute("r", String(PIE_R));
     disc.setAttribute("fill", "var(--text)");
     disc.setAttribute("fill-opacity", "1");
-    const slice = document.createElementNS(ns, "path");
-    slice.setAttribute("fill", USED_FILL);
-    slice.setAttribute("fill-opacity", "1");
+    const slice = document.createElementNS(ns, "circle");
+    slice.setAttribute("r", String(PIE_R / 2));
+    slice.setAttribute("fill", "none");
+    slice.setAttribute("stroke", "none");
+    slice.setAttribute("stroke-width", String(PIE_R + 2));
+    slice.setAttribute("stroke-linecap", "butt");
+    // Clockwise from 12 o'clock. The group below mirrors that to the left.
+    slice.setAttribute("transform", "rotate(-90)");
+    slice.setAttribute("clip-path", "url(#sidegrok-usage-pie)");
     const mirror = document.createElementNS(ns, "g");
     mirror.setAttribute("transform", "scale(-1, 1)");
     mirror.appendChild(disc);
