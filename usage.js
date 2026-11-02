@@ -22,6 +22,8 @@ var unmountUsage;
   let activeId = 0;
   let currentAbort = null;
   let hasPercent = false;
+  // Set once a request finishes, so a miss does not flash the dots on later retries.
+  let settled = false;
   let motionStyle = null;
   let loading = null;
   let pie = null;
@@ -406,7 +408,7 @@ var unmountUsage;
   }
 
   function showLoading() {
-    if (!readout || hasPercent || loading) {
+    if (!readout || hasPercent || settled || loading) {
       return;
     }
     if (pie) {
@@ -464,7 +466,7 @@ var unmountUsage;
       "  pointer-events: none;",
       "  font: 12px/1.3 -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif;",
       "}",
-      ".usage:hover .hint { display: flex; }",
+      ".usage:hover .hint, .usage:focus-visible .hint { display: flex; }",
       ".usage .hint[hidden] { display: none !important; }",
     ].join("\n");
     shadow.appendChild(style);
@@ -494,12 +496,24 @@ var unmountUsage;
     wedge.setAttribute("d", path);
   }
 
+  function calendarDaysUntil(resetAt) {
+    const now = new Date(Date.now());
+    const reset = new Date(resetAt);
+    const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const resetDay = Date.UTC(reset.getFullYear(), reset.getMonth(), reset.getDate());
+    return Math.round((resetDay - today) / 86400000);
+  }
+
   function resetLine(resetAt) {
     if (typeof resetAt !== "number" || !Number.isFinite(resetAt)) {
       return "";
     }
-    const days = Math.ceil((resetAt - Date.now()) / 86400000);
-    if (days <= 0) {
+    // Local calendar days. A reset later today is today, not 1 day.
+    const days = calendarDaysUntil(resetAt);
+    if (days < 0) {
+      return "";
+    }
+    if (days === 0) {
       return "Resets today";
     }
     if (days === 1) {
@@ -514,6 +528,7 @@ var unmountUsage;
     }
     if (typeof percent !== "number" || !Number.isFinite(percent)) {
       hasPercent = false;
+      settled = true;
       clearLoading();
       if (hint) {
         hint.hidden = true;
@@ -534,6 +549,7 @@ var unmountUsage;
       return;
     }
     hasPercent = true;
+    settled = true;
     clearLoading();
     if (pie) {
       pie.style.display = "block";
@@ -609,6 +625,8 @@ var unmountUsage;
     mountUsageMotion(shadow);
     const node = document.createElement("span");
     node.className = "usage";
+    node.setAttribute("role", "img");
+    node.tabIndex = 0;
     node.hidden = true;
     node.style.display = "none";
     node.style.marginLeft = "auto";
@@ -669,6 +687,7 @@ var unmountUsage;
     mounted = false;
     activeId = 0;
     hasPercent = false;
+    settled = false;
     loading = null;
     pie = null;
     if (timer) {
