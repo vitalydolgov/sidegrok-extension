@@ -13,7 +13,9 @@ var unmountUsage;
   let readout = null;
   let remainder = null;
   let wedge = null;
-  let percentText = null;
+  let hint = null;
+  let hintUsed = null;
+  let hintReset = null;
   let mounted = false;
   let timer = 0;
   let requestId = 0;
@@ -204,28 +206,136 @@ var unmountUsage;
       return out;
     }
 
+    // google.protobuf.Timestamp: field 1 is unix seconds.
+    function timestampMillis(bytes) {
+      if (!bytes) {
+        return null;
+      }
+      let offset = 0;
+      while (offset < bytes.length) {
+        const tag = readVarint(bytes, offset);
+        if (!tag || tag.value === 0) {
+          return null;
+        }
+        const number = Math.floor(tag.value / 8);
+        const wire = tag.value & 7;
+        offset = tag.offset;
+        if (wire === 0) {
+          const value = readVarint(bytes, offset);
+          if (!value) {
+            return null;
+          }
+          if (number === 1 && Number.isFinite(value.value)) {
+            return value.value * 1000;
+          }
+          offset = value.offset;
+          continue;
+        }
+        if (wire === 1) {
+          offset += 8;
+          continue;
+        }
+        if (wire === 5) {
+          offset += 4;
+          continue;
+        }
+        if (wire !== 2) {
+          return null;
+        }
+        const length = readVarint(bytes, offset);
+        if (!length) {
+          return null;
+        }
+        offset = length.offset + length.value;
+      }
+      return null;
+    }
+
+    function messageField(bytes, wanted) {
+      let offset = 0;
+      while (offset < bytes.length) {
+        const tag = readVarint(bytes, offset);
+        if (!tag || tag.value === 0) {
+          return null;
+        }
+        const number = Math.floor(tag.value / 8);
+        const wire = tag.value & 7;
+        offset = tag.offset;
+        if (wire === 0) {
+          const value = readVarint(bytes, offset);
+          if (!value) {
+            return null;
+          }
+          offset = value.offset;
+          continue;
+        }
+        if (wire === 1) {
+          offset += 8;
+          continue;
+        }
+        if (wire === 5) {
+          offset += 4;
+          continue;
+        }
+        if (wire !== 2) {
+          return null;
+        }
+        const length = readVarint(bytes, offset);
+        if (!length) {
+          return null;
+        }
+        const end = length.offset + length.value;
+        if (end > bytes.length) {
+          return null;
+        }
+        if (number === wanted) {
+          return bytes.subarray(length.offset, end);
+        }
+        offset = end;
+      }
+      return null;
+    }
+
     function percentFrom(fields) {
       let sawPercent = false;
       let percent = 0;
       let period = false;
+      let resetBytes = null;
+      let periodBytes = null;
       for (let index = 0; index < fields.length; index += 1) {
         const field = fields[index];
         if (field.number === 1 && field.wire === 5) {
           sawPercent = true;
           percent = field.float;
         }
-        if ((field.number === 4 || field.number === 5 || field.number === 8) && field.wire === 2) {
+        if (field.number === 5 && field.wire === 2) {
+          period = true;
+          resetBytes = field.bytes;
+        }
+        if (field.number === 8 && field.wire === 2) {
+          period = true;
+          periodBytes = field.bytes;
+        }
+        if (field.number === 4 && field.wire === 2) {
           period = true;
         }
       }
+      // Field 5 is the reset time. Field 8 is the period, and its field 3 is the end.
+      let resetAt = timestampMillis(resetBytes);
+      if (resetAt == null && periodBytes) {
+        resetAt = timestampMillis(messageField(periodBytes, 3));
+      }
       if (sawPercent) {
-        return Number.isFinite(percent) ? percent : null;
+        return {
+          percent: Number.isFinite(percent) ? percent : null,
+          resetAt: resetAt,
+        };
       }
       // Proto3 omits a zero percent. The period still means the pool is known.
       if (period) {
-        return 0;
+        return { percent: 0, resetAt: resetAt };
       }
-      return null;
+      return { percent: null, resetAt: null };
     }
 
     let payload = bytes;
@@ -302,7 +412,9 @@ var unmountUsage;
     if (pie) {
       pie.style.display = "none";
     }
-    percentText.data = "";
+    if (hint) {
+      hint.hidden = true;
+    }
     loading = usageDots();
     readout.insertBefore(loading, pie || null);
     readout.style.display = "flex";
@@ -334,6 +446,26 @@ var unmountUsage;
       "@media (prefers-reduced-motion: reduce) {",
       "  .usage svg.usage-dots circle { animation: none; opacity: 1; }",
       "}",
+      ".usage { position: relative; }",
+      ".usage .hint {",
+      "  position: absolute;",
+      "  z-index: 1;",
+      "  right: 0;",
+      "  bottom: calc(100% + 8px);",
+      "  display: none;",
+      "  flex-direction: column;",
+      "  gap: 2px;",
+      "  padding: 6px 8px;",
+      "  background: var(--background);",
+      "  color: var(--text);",
+      "  border: 1px solid var(--border);",
+      "  border-radius: 8px;",
+      "  white-space: nowrap;",
+      "  pointer-events: none;",
+      "  font: 12px/1.3 -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif;",
+      "}",
+      ".usage:hover .hint { display: flex; }",
+      ".usage .hint[hidden] { display: none !important; }",
     ].join("\n");
     shadow.appendChild(style);
     motionStyle = style;
@@ -362,14 +494,36 @@ var unmountUsage;
     wedge.setAttribute("d", path);
   }
 
-  function showPercent(percent) {
+  function resetLine(resetAt) {
+    if (typeof resetAt !== "number" || !Number.isFinite(resetAt)) {
+      return "";
+    }
+    const days = Math.ceil((resetAt - Date.now()) / 86400000);
+    if (days <= 0) {
+      return "Resets today";
+    }
+    if (days === 1) {
+      return "Resets in 1 day";
+    }
+    return "Resets in " + days + " days";
+  }
+
+  function showPercent(percent, resetAt) {
     if (!readout) {
       return;
     }
     if (typeof percent !== "number" || !Number.isFinite(percent)) {
       hasPercent = false;
       clearLoading();
-      percentText.data = "";
+      if (hint) {
+        hint.hidden = true;
+      }
+      if (hintUsed) {
+        hintUsed.textContent = "";
+      }
+      if (hintReset) {
+        hintReset.textContent = "";
+      }
       if (pie) {
         pie.style.display = "none";
       }
@@ -387,11 +541,22 @@ var unmountUsage;
     const clamped = Math.min(100, Math.max(0, percent));
     // Math.round is half up once the value is clamped to 0..100.
     const whole = Math.round(clamped);
-    percentText.data = whole + "%";
+    const used = whole + "% used";
+    const reset = resetLine(resetAt);
+    if (hintUsed) {
+      hintUsed.textContent = used;
+    }
+    if (hintReset) {
+      hintReset.textContent = reset;
+      hintReset.hidden = !reset;
+    }
+    if (hint) {
+      hint.hidden = false;
+    }
     paintPie(clamped);
     readout.style.display = "flex";
     readout.hidden = false;
-    readout.setAttribute("aria-label", "Weekly usage, " + whole + " percent");
+    readout.setAttribute("aria-label", reset ? used + ", " + reset : used);
   }
 
   function requestUsage() {
@@ -417,15 +582,19 @@ var unmountUsage;
       if (!mounted || activeId !== id) {
         return;
       }
-      let percent = null;
+      let parsed = null;
       if (typeof body === "string" && body) {
         try {
-          percent = parseUsagePercent(decodeBase64(body));
+          parsed = parseUsagePercent(decodeBase64(body));
         } catch (error) {
-          percent = null;
+          parsed = null;
         }
       }
-      showPercent(percent);
+      if (!parsed) {
+        showPercent(null);
+        return;
+      }
+      showPercent(parsed.percent, parsed.resetAt);
     });
   }
 
@@ -445,7 +614,7 @@ var unmountUsage;
     node.style.marginLeft = "auto";
     node.style.flex = "0 0 auto";
     node.style.alignItems = "center";
-    node.style.gap = "6px";
+    node.style.padding = "8px 2px";
     node.style.color = "var(--muted-text)";
     node.style.font = "inherit";
     node.style.whiteSpace = "nowrap";
@@ -474,15 +643,23 @@ var unmountUsage;
     mirror.appendChild(disc);
     mirror.appendChild(slice);
     svg.appendChild(mirror);
-    const text = document.createTextNode("");
+    const tip = document.createElement("span");
+    tip.className = "hint";
+    tip.hidden = true;
+    const used = document.createElement("span");
+    const reset = document.createElement("span");
+    tip.appendChild(used);
+    tip.appendChild(reset);
     node.appendChild(svg);
-    node.appendChild(text);
+    node.appendChild(tip);
     bar.appendChild(node);
     readout = node;
     pie = svg;
     remainder = disc;
     wedge = slice;
-    percentText = text;
+    hint = tip;
+    hintUsed = used;
+    hintReset = reset;
     mounted = true;
     requestUsage();
     timer = setInterval(requestUsage, INTERVAL_MS);
@@ -504,7 +681,9 @@ var unmountUsage;
     }
     remainder = null;
     wedge = null;
-    percentText = null;
+    hint = null;
+    hintUsed = null;
+    hintReset = null;
     if (motionStyle) {
       motionStyle.remove();
       motionStyle = null;
