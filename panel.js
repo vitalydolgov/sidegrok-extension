@@ -73,9 +73,11 @@
     panelHost = host;
     watchTheme(host);
     mountBotPicker(shadow);
+    mountUsage(shadow);
   }
 
   function removePanel() {
+    unmountUsage();
     unmountBotPicker();
     if (panelHost) {
       panelHost.remove();

@@ -1,0 +1,347 @@
+// Weekly pool percent for the bottom strip. fetchUsageFrame reads it.
+// Proto3 omits zero, so a period with no percent is 0, not unknown.
+
+var mountUsage;
+var unmountUsage;
+
+(function () {
+  const INTERVAL_MS = 5 * 60 * 1000;
+
+  let readout = null;
+  let mounted = false;
+  let timer = 0;
+  let requestId = 0;
+  let activeId = 0;
+  let currentAbort = null;
+
+  function parseUsagePercent(bytes) {
+    if (!bytes || bytes.length === 0) {
+      return null;
+    }
+
+    function readVarint(buffer, offset) {
+      let value = 0;
+      let factor = 1;
+      for (let count = 0; count < 5; count += 1) {
+        if (offset >= buffer.length) {
+          return null;
+        }
+        const byte = buffer[offset];
+        offset += 1;
+        value += (byte & 0x7f) * factor;
+        if ((byte & 0x80) === 0) {
+          return { value: value, offset: offset };
+        }
+        factor *= 128;
+      }
+      return null;
+    }
+
+    function skipVarint(buffer, offset) {
+      for (let count = 0; count < 10; count += 1) {
+        if (offset >= buffer.length) {
+          return -1;
+        }
+        const byte = buffer[offset];
+        offset += 1;
+        if ((byte & 0x80) === 0) {
+          return offset;
+        }
+      }
+      return -1;
+    }
+
+    function float32(buffer, offset) {
+      return new DataView(buffer.buffer, buffer.byteOffset + offset, 4).getFloat32(0, true);
+    }
+
+    function walk(buffer) {
+      const fields = [];
+      let offset = 0;
+      while (offset < buffer.length) {
+        const tag = readVarint(buffer, offset);
+        if (!tag || tag.value === 0) {
+          return null;
+        }
+        const number = Math.floor(tag.value / 8);
+        const wire = tag.value & 7;
+        if (number === 0) {
+          return null;
+        }
+        offset = tag.offset;
+        if (wire === 0) {
+          offset = skipVarint(buffer, offset);
+          if (offset < 0) {
+            return null;
+          }
+          continue;
+        }
+        if (wire === 1) {
+          if (offset + 8 > buffer.length) {
+            return null;
+          }
+          offset += 8;
+          continue;
+        }
+        if (wire === 5) {
+          if (offset + 4 > buffer.length) {
+            return null;
+          }
+          fields.push({ number: number, wire: wire, float: float32(buffer, offset) });
+          offset += 4;
+          continue;
+        }
+        if (wire !== 2) {
+          return null;
+        }
+        const length = readVarint(buffer, offset);
+        if (!length) {
+          return null;
+        }
+        const end = length.offset + length.value;
+        if (end > buffer.length) {
+          return null;
+        }
+        fields.push({
+          number: number,
+          wire: wire,
+          bytes: buffer.subarray(length.offset, end),
+        });
+        offset = end;
+      }
+      return fields;
+    }
+
+    function trailerFailed(buffer) {
+      let text = "";
+      for (let index = 0; index < buffer.length; index += 1) {
+        text += String.fromCharCode(buffer[index]);
+      }
+      const pattern = /(?:^|\r?\n)grpc-status\s*:\s*(-?\d+)/gi;
+      let match = pattern.exec(text);
+      while (match) {
+        if (Number(match[1]) !== 0) {
+          return true;
+        }
+        match = pattern.exec(text);
+      }
+      return false;
+    }
+
+    // A frame is one flag byte and a 4-byte big-endian length. Anything else
+    // is the raw protobuf message, which this endpoint also returns.
+    function splitFrames(buffer) {
+      if (buffer.length < 5) {
+        return null;
+      }
+      const frames = [];
+      let offset = 0;
+      while (offset < buffer.length) {
+        if (offset + 5 > buffer.length) {
+          return null;
+        }
+        const flag = buffer[offset];
+        if ((flag & 0x7e) !== 0) {
+          return null;
+        }
+        const length =
+          buffer[offset + 1] * 16777216 +
+          buffer[offset + 2] * 65536 +
+          buffer[offset + 3] * 256 +
+          buffer[offset + 4];
+        const start = offset + 5;
+        const end = start + length;
+        if (end > buffer.length) {
+          return null;
+        }
+        frames.push({ flag: flag, bytes: buffer.subarray(start, end) });
+        offset = end;
+      }
+      return frames.length ? frames : null;
+    }
+
+    function payloadFromFrames(frames) {
+      const parts = [];
+      let size = 0;
+      for (let index = 0; index < frames.length; index += 1) {
+        const frame = frames[index];
+        // Bit 0 marks a compressed frame. This response is uncompressed.
+        if ((frame.flag & 0x01) !== 0) {
+          return null;
+        }
+        // A trailer frame has the high bit set.
+        if ((frame.flag & 0x80) !== 0) {
+          if (trailerFailed(frame.bytes)) {
+            return null;
+          }
+          continue;
+        }
+        parts.push(frame.bytes);
+        size += frame.bytes.length;
+      }
+      if (size === 0) {
+        return null;
+      }
+      if (parts.length === 1) {
+        return parts[0];
+      }
+      const out = new Uint8Array(size);
+      let write = 0;
+      for (let index = 0; index < parts.length; index += 1) {
+        out.set(parts[index], write);
+        write += parts[index].length;
+      }
+      return out;
+    }
+
+    function percentFrom(fields) {
+      let sawPercent = false;
+      let percent = 0;
+      let period = false;
+      for (let index = 0; index < fields.length; index += 1) {
+        const field = fields[index];
+        if (field.number === 1 && field.wire === 5) {
+          sawPercent = true;
+          percent = field.float;
+        }
+        if ((field.number === 4 || field.number === 5 || field.number === 8) && field.wire === 2) {
+          period = true;
+        }
+      }
+      if (sawPercent) {
+        return Number.isFinite(percent) ? percent : null;
+      }
+      // Proto3 omits a zero percent. The period still means the pool is known.
+      if (period) {
+        return 0;
+      }
+      return null;
+    }
+
+    let payload = bytes;
+    const frames = splitFrames(bytes);
+    if (frames) {
+      payload = payloadFromFrames(frames);
+      if (!payload) {
+        return null;
+      }
+    }
+    const outer = walk(payload);
+    if (!outer) {
+      return null;
+    }
+    let config = null;
+    for (let index = 0; index < outer.length; index += 1) {
+      const field = outer[index];
+      if (field.number === 1 && field.wire === 2) {
+        config = field.bytes;
+      }
+    }
+    if (!config) {
+      return percentFrom(outer);
+    }
+    const inner = walk(config);
+    if (!inner) {
+      return null;
+    }
+    return percentFrom(inner);
+  }
+
+  function decodeBase64(value) {
+    const binary = atob(value);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index);
+    }
+    return bytes;
+  }
+
+  function showPercent(percent) {
+    if (!readout) {
+      return;
+    }
+    if (typeof percent !== "number" || !Number.isFinite(percent)) {
+      readout.textContent = "";
+      readout.hidden = true;
+      readout.removeAttribute("aria-label");
+      return;
+    }
+    // Math.round is half up once the value is clamped to 0..100.
+    const whole = Math.round(Math.min(100, Math.max(0, percent)));
+    readout.textContent = whole + "%";
+    readout.hidden = false;
+    readout.setAttribute("aria-label", "Weekly usage, " + whole + " percent");
+  }
+
+  function requestUsage() {
+    if (!mounted || typeof fetchUsageFrame !== "function") {
+      return;
+    }
+    if (currentAbort) {
+      currentAbort();
+      currentAbort = null;
+    }
+    requestId += 1;
+    const id = requestId;
+    activeId = id;
+    const request = fetchUsageFrame();
+    currentAbort = request.abort;
+    request.promise.then(function (body) {
+      if (currentAbort === request.abort) {
+        currentAbort = null;
+      }
+      if (!mounted || activeId !== id) {
+        return;
+      }
+      let percent = null;
+      if (typeof body === "string" && body) {
+        try {
+          percent = parseUsagePercent(decodeBase64(body));
+        } catch (error) {
+          percent = null;
+        }
+      }
+      showPercent(percent);
+    });
+  }
+
+  mountUsage = function (shadow) {
+    const bar = shadow && shadow.querySelector(".bar");
+    if (!bar) {
+      return;
+    }
+    if (mounted) {
+      unmountUsage();
+    }
+    const node = document.createElement("span");
+    node.className = "usage";
+    node.hidden = true;
+    node.style.marginLeft = "auto";
+    node.style.flex = "0 0 auto";
+    node.style.color = "var(--muted-text)";
+    node.style.font = "inherit";
+    node.style.whiteSpace = "nowrap";
+    bar.appendChild(node);
+    readout = node;
+    mounted = true;
+    requestUsage();
+    timer = setInterval(requestUsage, INTERVAL_MS);
+  };
+
+  unmountUsage = function () {
+    mounted = false;
+    activeId = 0;
+    if (timer) {
+      clearInterval(timer);
+      timer = 0;
+    }
+    if (readout) {
+      readout.remove();
+      readout = null;
+    }
+    if (currentAbort) {
+      currentAbort();
+      currentAbort = null;
+    }
+  };
+})();
