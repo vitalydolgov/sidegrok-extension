@@ -2,7 +2,7 @@ var GROK_HOME = "https://grok.com/";
 var PANEL_URL_KEY = "panelUrl";
 // Absent or any value other than false keeps the sidebar shortcut.
 var SHORTCUT_ENABLED_KEY = "shortcutEnabled";
-// Absent or false leaves the bot picker visible at the bottom of the drawer.
+// Absent or false leaves the bottom panel visible.
 var HIDE_BOTTOM_PANEL_KEY = "hideBottomPanel";
 // Absent or any value other than false shows the weekly usage.
 var DISPLAY_USAGE_KEY = "displayUsage";
