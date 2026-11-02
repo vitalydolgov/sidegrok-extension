@@ -19,6 +19,10 @@ var unmountUsage;
   let requestId = 0;
   let activeId = 0;
   let currentAbort = null;
+  let hasPercent = false;
+  let motionStyle = null;
+  let loading = null;
+  let pie = null;
 
   function parseUsagePercent(bytes) {
     if (!bytes || bytes.length === 0) {
@@ -262,6 +266,79 @@ var unmountUsage;
     return bytes;
   }
 
+  function usageDots() {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "usage-dots");
+    svg.setAttribute("viewBox", "0 0 18 8");
+    svg.setAttribute("width", "18");
+    svg.setAttribute("height", "8");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("fill", "currentColor");
+    // Block, so the dots sit with the picker text instead of on the baseline.
+    svg.style.display = "block";
+    svg.style.flex = "0 0 auto";
+    for (let index = 0; index < 3; index += 1) {
+      const dot = document.createElementNS(ns, "circle");
+      dot.setAttribute("cx", String(3 + index * 6));
+      dot.setAttribute("cy", "4");
+      dot.setAttribute("r", "1.5");
+      svg.appendChild(dot);
+    }
+    return svg;
+  }
+
+  function clearLoading() {
+    if (loading) {
+      loading.remove();
+      loading = null;
+    }
+  }
+
+  function showLoading() {
+    if (!readout || hasPercent || loading) {
+      return;
+    }
+    if (pie) {
+      pie.style.display = "none";
+    }
+    percentText.data = "";
+    loading = usageDots();
+    readout.insertBefore(loading, pie || null);
+    readout.style.display = "flex";
+    readout.hidden = false;
+    readout.setAttribute("aria-label", "Loading weekly usage");
+  }
+
+  function mountUsageMotion(shadow) {
+    const existing = shadow.querySelector("style.usage-motion");
+    if (existing) {
+      motionStyle = existing;
+      return;
+    }
+    const style = document.createElement("style");
+    style.className = "usage-motion";
+    // The pie disc is also a circle, so the pulse stays on the ellipsis.
+    style.textContent = [
+      ".usage svg.usage-dots circle {",
+      "  fill: currentColor;",
+      "  opacity: 0.25;",
+      "  animation: usage-dot 1.2s infinite ease-in-out;",
+      "}",
+      ".usage svg.usage-dots circle:nth-child(2) { animation-delay: 0.2s; }",
+      ".usage svg.usage-dots circle:nth-child(3) { animation-delay: 0.4s; }",
+      "@keyframes usage-dot {",
+      "  0%, 80%, 100% { opacity: 0.25; }",
+      "  40% { opacity: 1; }",
+      "}",
+      "@media (prefers-reduced-motion: reduce) {",
+      "  .usage svg.usage-dots circle { animation: none; opacity: 1; }",
+      "}",
+    ].join("\n");
+    shadow.appendChild(style);
+    motionStyle = style;
+  }
+
   function paintPie(percent) {
     if (percent >= 100) {
       // An arc that starts and ends at the same point draws nothing, so a full pool is the circle.
@@ -290,12 +367,22 @@ var unmountUsage;
       return;
     }
     if (typeof percent !== "number" || !Number.isFinite(percent)) {
+      hasPercent = false;
+      clearLoading();
       percentText.data = "";
+      if (pie) {
+        pie.style.display = "none";
+      }
       readout.hidden = true;
       // display:flex overrides the hidden attribute, so a hidden readout is display:none.
       readout.style.display = "none";
       readout.removeAttribute("aria-label");
       return;
+    }
+    hasPercent = true;
+    clearLoading();
+    if (pie) {
+      pie.style.display = "block";
     }
     const clamped = Math.min(100, Math.max(0, percent));
     // Math.round is half up once the value is clamped to 0..100.
@@ -320,6 +407,9 @@ var unmountUsage;
     activeId = id;
     const request = fetchUsageFrame();
     currentAbort = request.abort;
+    // A refresh keeps the pie already on screen. The ellipsis is only
+    // while that readout is still empty.
+    showLoading();
     request.promise.then(function (body) {
       if (currentAbort === request.abort) {
         currentAbort = null;
@@ -347,6 +437,7 @@ var unmountUsage;
     if (mounted) {
       unmountUsage();
     }
+    mountUsageMotion(shadow);
     const node = document.createElement("span");
     node.className = "usage";
     node.hidden = true;
@@ -388,6 +479,7 @@ var unmountUsage;
     node.appendChild(text);
     bar.appendChild(node);
     readout = node;
+    pie = svg;
     remainder = disc;
     wedge = slice;
     percentText = text;
@@ -399,6 +491,9 @@ var unmountUsage;
   unmountUsage = function () {
     mounted = false;
     activeId = 0;
+    hasPercent = false;
+    loading = null;
+    pie = null;
     if (timer) {
       clearInterval(timer);
       timer = 0;
@@ -410,6 +505,10 @@ var unmountUsage;
     remainder = null;
     wedge = null;
     percentText = null;
+    if (motionStyle) {
+      motionStyle.remove();
+      motionStyle = null;
+    }
     if (currentAbort) {
       currentAbort();
       currentAbort = null;
