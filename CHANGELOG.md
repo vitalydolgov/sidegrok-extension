@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.0 — 2026-11-03
+
+The usage bar shows the remaining credit balance once the pool is used up.
+
 ## 1.5.0 — 2026-11-02
 
 The bottom panel shows weekly usage as a bar. Hide it under Preferences.
