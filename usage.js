@@ -629,7 +629,8 @@ var unmountUsage;
     if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 100) {
       return false;
     }
-    if (typeof creditsCents !== "number" || !Number.isFinite(creditsCents) || creditsCents <= 0) {
+    // A zero balance is still worth showing: the pool is gone and nothing is left.
+    if (typeof creditsCents !== "number" || !Number.isFinite(creditsCents) || creditsCents < 0) {
       return false;
     }
     return true;
