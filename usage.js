@@ -1,5 +1,8 @@
 // Weekly pool percent for the bottom strip. fetchUsageFrame reads it.
 // Proto3 omits zero, so a period with no percent is 0, not unknown.
+// Credits left is config field 12, prepaidBalance, a Cent whose field 1 is USD cents.
+// Those credits are spent only after the included pool reaches 100%, so the
+// dollar amount stays hidden until then, and while the balance is zero.
 
 var mountUsage;
 var unmountUsage;
@@ -13,6 +16,7 @@ var unmountUsage;
   let hint = null;
   let hintUsed = null;
   let hintReset = null;
+  let creditsEl = null;
   let mounted = false;
   let timer = 0;
   let requestId = 0;
@@ -45,6 +49,87 @@ var unmountUsage;
         factor *= 128;
       }
       return null;
+    }
+
+    // int64 varint. A balance fits in a safe integer; a wider one is unreadable.
+    function readSignedVarint(buffer, offset) {
+      let value = 0n;
+      for (let count = 0; count < 10; count += 1) {
+        if (offset >= buffer.length) {
+          return null;
+        }
+        const byte = buffer[offset];
+        offset += 1;
+        value |= BigInt(byte & 0x7f) << BigInt(7 * count);
+        if ((byte & 0x80) === 0) {
+          if (value >= 1n << 63n) {
+            value -= 1n << 64n;
+          }
+          const number = Number(value);
+          if (!Number.isSafeInteger(number)) {
+            return null;
+          }
+          return { value: number, offset: offset };
+        }
+      }
+      return null;
+    }
+
+    // Cent: field 1 is the value. An empty message is the omitted zero.
+    function centFrom(bytes) {
+      if (!bytes || bytes.length === 0) {
+        return 0;
+      }
+      let offset = 0;
+      let saw = false;
+      let value = 0;
+      while (offset < bytes.length) {
+        const tag = readVarint(bytes, offset);
+        if (!tag || tag.value === 0) {
+          return null;
+        }
+        const number = Math.floor(tag.value / 8);
+        const wire = tag.value & 7;
+        offset = tag.offset;
+        if (wire === 0) {
+          const parsed = readSignedVarint(bytes, offset);
+          if (!parsed) {
+            return null;
+          }
+          if (number === 1) {
+            saw = true;
+            value = parsed.value;
+          }
+          offset = parsed.offset;
+          continue;
+        }
+        if (wire === 1) {
+          if (offset + 8 > bytes.length) {
+            return null;
+          }
+          offset += 8;
+          continue;
+        }
+        if (wire === 5) {
+          if (offset + 4 > bytes.length) {
+            return null;
+          }
+          offset += 4;
+          continue;
+        }
+        if (wire !== 2) {
+          return null;
+        }
+        const length = readVarint(bytes, offset);
+        if (!length) {
+          return null;
+        }
+        offset = length.offset + length.value;
+        if (offset > bytes.length) {
+          return null;
+        }
+      }
+      return saw ? value : 0;
     }
 
     function skipVarint(buffer, offset) {
@@ -300,6 +385,8 @@ var unmountUsage;
       let period = false;
       let resetBytes = null;
       let periodBytes = null;
+      // A missing balance is the proto3 zero, same as a missing percent.
+      let creditsCents = 0;
       for (let index = 0; index < fields.length; index += 1) {
         const field = fields[index];
         if (field.number === 1 && field.wire === 5) {
@@ -317,6 +404,9 @@ var unmountUsage;
         if (field.number === 4 && field.wire === 2) {
           period = true;
         }
+        if (field.number === 12 && field.wire === 2) {
+          creditsCents = centFrom(field.bytes);
+        }
       }
       // Field 5 is the reset time. Field 8 is the period, and its field 3 is the end.
       let resetAt = timestampMillis(resetBytes);
@@ -327,13 +417,14 @@ var unmountUsage;
         return {
           percent: Number.isFinite(percent) ? percent : null,
           resetAt: resetAt,
+          creditsCents: creditsCents,
         };
       }
       // Proto3 omits a zero percent. The period still means the pool is known.
       if (period) {
-        return { percent: 0, resetAt: resetAt };
+        return { percent: 0, resetAt: resetAt, creditsCents: creditsCents };
       }
-      return { percent: null, resetAt: null };
+      return { percent: null, resetAt: null, creditsCents: null };
     }
 
     let payload = bytes;
@@ -410,6 +501,10 @@ var unmountUsage;
     if (meter) {
       meter.style.display = "none";
     }
+    if (creditsEl) {
+      creditsEl.hidden = true;
+      creditsEl.style.display = "none";
+    }
     if (hint) {
       hint.hidden = true;
     }
@@ -478,6 +573,11 @@ var unmountUsage;
       "  width: 0;",
       "  background: var(--text);",
       "}",
+      ".usage .credits {",
+      "  flex: 0 0 auto;",
+      "  font-variant-numeric: tabular-nums;",
+      "}",
+      ".usage .credits[hidden] { display: none !important; }",
     ].join("\n");
     shadow.appendChild(style);
     motionStyle = style;
@@ -516,7 +616,27 @@ var unmountUsage;
     return "Resets in " + days + " days";
   }
 
-  function showPercent(percent, resetAt) {
+  // grok.com formats this balance as USD with two fraction digits.
+  function creditsText(cents) {
+    if (typeof cents !== "number" || !Number.isFinite(cents)) {
+      return "";
+    }
+    return "$" + (Math.max(0, cents) / 100).toFixed(2);
+  }
+
+  // Bought credits start being drawn only once the included pool is exhausted.
+  function spendingCredits(percent, creditsCents) {
+    if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 100) {
+      return false;
+    }
+    // A zero balance is still worth showing: the pool is gone and nothing is left.
+    if (typeof creditsCents !== "number" || !Number.isFinite(creditsCents) || creditsCents < 0) {
+      return false;
+    }
+    return true;
+  }
+
+  function showPercent(percent, resetAt, creditsCents) {
     if (!readout) {
       return;
     }
@@ -532,6 +652,11 @@ var unmountUsage;
       }
       if (hintReset) {
         hintReset.textContent = "";
+      }
+      if (creditsEl) {
+        creditsEl.textContent = "";
+        creditsEl.hidden = true;
+        creditsEl.style.display = "none";
       }
       if (meter) {
         meter.style.display = "none";
@@ -553,6 +678,7 @@ var unmountUsage;
     const whole = Math.round(clamped);
     const used = whole + "% used";
     const reset = resetLine(resetAt);
+    const money = spendingCredits(percent, creditsCents) ? creditsText(creditsCents) : "";
     if (hintUsed) {
       hintUsed.textContent = used;
     }
@@ -563,10 +689,20 @@ var unmountUsage;
     if (hint) {
       hint.hidden = false;
     }
+    if (creditsEl) {
+      creditsEl.textContent = money;
+      creditsEl.hidden = !money;
+      creditsEl.style.display = money ? "block" : "none";
+    }
     paintBar(clamped);
     readout.style.display = "flex";
     readout.hidden = false;
-    readout.setAttribute("aria-label", reset ? used + ", " + reset : used);
+    const label = [used];
+    if (reset) {
+      // The hint is its own line, so it stays capitalized. The name is one sentence.
+      label.push(reset.charAt(0).toLowerCase() + reset.slice(1));
+    }
+    readout.setAttribute("aria-label", label.join(", "));
   }
 
   function requestUsage() {
@@ -604,7 +740,7 @@ var unmountUsage;
         showPercent(null);
         return;
       }
-      showPercent(parsed.percent, parsed.resetAt);
+      showPercent(parsed.percent, parsed.resetAt, parsed.creditsCents);
     });
   }
 
@@ -630,6 +766,11 @@ var unmountUsage;
     node.style.color = "var(--muted-text)";
     node.style.font = "inherit";
     node.style.whiteSpace = "nowrap";
+    node.style.gap = "6px";
+    const credits = document.createElement("span");
+    credits.className = "credits";
+    credits.hidden = true;
+    credits.style.display = "none";
     const track = document.createElement("span");
     track.className = "usage-bar";
     track.setAttribute("aria-hidden", "true");
@@ -643,6 +784,7 @@ var unmountUsage;
     const reset = document.createElement("span");
     tip.appendChild(used);
     tip.appendChild(reset);
+    node.appendChild(credits);
     node.appendChild(track);
     node.appendChild(tip);
     bar.appendChild(node);
@@ -652,6 +794,7 @@ var unmountUsage;
     hint = tip;
     hintUsed = used;
     hintReset = reset;
+    creditsEl = credits;
     mounted = true;
     requestUsage();
     timer = setInterval(requestUsage, INTERVAL_MS);
@@ -676,6 +819,7 @@ var unmountUsage;
     hint = null;
     hintUsed = null;
     hintReset = null;
+    creditsEl = null;
     if (motionStyle) {
       motionStyle.remove();
       motionStyle = null;
