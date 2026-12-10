@@ -93,11 +93,13 @@
     panelShadow = shadow;
     watchTheme(host);
     mountBotPicker(shadow);
+    mountTabs(shadow);
     syncUsage();
   }
 
   function removePanel() {
     unmountUsage();
+    unmountTabs();
     unmountBotPicker();
     panelShadow = null;
     if (panelHost) {
