@@ -557,15 +557,6 @@ var unmountBotPicker;
       "  cursor: pointer;",
       "}",
       "button.choice:disabled { cursor: default; }",
-      ".mark {",
-      "  flex: 0 0 auto;",
-      "  width: 16px;",
-      "  height: 16px;",
-      "  display: block;",
-      "}",
-      ".mark svg { width: 16px; height: 16px; display: block; }",
-      ".mark svg .body { fill: currentColor; }",
-      ".mark svg .eye { fill: var(--background); }",
       ".slot {",
       "  position: relative;",
       "  flex: 0 0 auto;",
@@ -574,18 +565,22 @@ var unmountBotPicker;
       "  align-items: center;",
       "}",
       "button.choice {",
-      "  width: 28px;",
+      "  width: auto;",
+      "  min-width: 28px;",
       "  height: 28px;",
-      "  padding: 0;",
+      "  padding: 0 6px;",
       "  display: flex;",
       "  align-items: center;",
       "  justify-content: center;",
+      "  gap: 4px;",
       "  background: transparent;",
       "  border: 0;",
       "  outline: 0;",
       "  border-radius: 6px;",
       "}",
       "button.choice svg { width: 16px; height: 16px; display: block; }",
+      "button.choice svg .body { fill: currentColor; }",
+      "button.choice svg .eye { fill: var(--background); }",
       ".menu {",
       "  position: absolute;",
       "  left: 10px;",
@@ -681,11 +676,7 @@ var unmountBotPicker;
     button.setAttribute("aria-expanded", "false");
     button.title = "Open a bot";
     button.setAttribute("aria-label", "Open a bot");
-    button.appendChild(plusIcon());
-    const mark = document.createElement("span");
-    mark.className = "mark";
-    mark.setAttribute("aria-hidden", "true");
-    mark.appendChild(botIcon());
+    button.append(plusIcon(), botIcon());
     button.addEventListener("click", function () {
       if (button.disabled || !roster.length) {
         closeMenu();
@@ -771,7 +762,7 @@ var unmountBotPicker;
       openOnlyMatch();
     });
     list.append(bots, none, filter);
-    slot.append(mark, button);
+    slot.append(button);
     bar.append(slot, list);
     shadow.append(style, bar);
     choice = button;
