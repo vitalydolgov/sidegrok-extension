@@ -23,6 +23,41 @@ var unmountBotPicker;
   let query = "";
   let navigating = false;
   let navWatch = 0;
+  // Bots with open tabs. They are chips already, so the menu leaves them out.
+  let tabbed = new Set();
+
+  function acceptTabIds(value) {
+    const ids = new Set();
+    if (value && typeof value === "object" && Array.isArray(value.order)) {
+      for (const id of value.order) {
+        if (typeof id === "string" && id) {
+          ids.add(id);
+        }
+      }
+    }
+    let same = ids.size === tabbed.size;
+    if (same) {
+      for (const id of ids) {
+        if (!tabbed.has(id)) {
+          same = false;
+          break;
+        }
+      }
+    }
+    if (same) {
+      return;
+    }
+    tabbed = ids;
+    paint();
+  }
+
+  function onTabsChanged(changes, area) {
+    if (area !== "local" || !Object.hasOwn(changes, TABS_KEY)) {
+      return;
+    }
+    acceptTabIds(changes[TABS_KEY].newValue);
+  }
+
 
   // Built as elements inside the picker shadow. An image file would not take
   // the shadow's currentColor and background color.
@@ -300,6 +335,9 @@ var unmountBotPicker;
       if (!bot || typeof bot.id !== "string" || typeof bot.name !== "string" || byId.has(bot.id)) {
         continue;
       }
+      if (tabbed.has(bot.id)) {
+        continue;
+      }
       byId.set(bot.id, bot);
       order.push(bot);
     }
@@ -431,9 +469,12 @@ var unmountBotPicker;
       return;
     }
     const active = activeBotId();
-    // An empty roster is still loading, or the account has no bots.
-    // Either way the menu has nothing to show, so the button stays shut.
-    choice.disabled = !roster.length;
+    // An empty roster is still loading, or the account has no bots. Bots with
+    // open tabs are chips already and are left out of the menu; when nothing
+    // is left to open, the button stays shut.
+    choice.disabled = !menuGroups().some(function (group) {
+      return group.bots.length > 0;
+    });
     if (!roster.length) {
       query = "";
       if (filterInput) {
@@ -779,10 +820,21 @@ var unmountBotPicker;
         rosterKnown = true;
       }
     }
+    browser.storage.local
+      .get(TABS_KEY)
+      .then(
+        function (stored) {
+          acceptTabIds(stored[TABS_KEY]);
+        },
+        function () {}
+      );
+    browser.storage.onChanged.addListener(onTabsChanged);
     paint();
   };
 
   unmountBotPicker = function () {
+    browser.storage.onChanged.removeListener(onTabsChanged);
+    tabbed = new Set();
     choice = null;
     menu = null;
     rosterBox = null;
