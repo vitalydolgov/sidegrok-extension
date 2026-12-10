@@ -26,13 +26,20 @@ var unmountBotPicker;
   // Bots with open tabs. They are chips already, so the menu leaves them out.
   let tabbed = new Set();
 
-  function acceptTabIds(value) {
+  function acceptTabIds(value, merge) {
     const ids = new Set();
     if (value && typeof value === "object" && Array.isArray(value.order)) {
       for (const id of value.order) {
         if (typeof id === "string" && id) {
           ids.add(id);
         }
+      }
+    }
+    // The mount read can resolve after live messages; merging keeps both,
+    // while live updates replace so unpins are honored.
+    if (merge) {
+      for (const id of tabbed) {
+        ids.add(id);
       }
     }
     let same = ids.size === tabbed.size;
@@ -55,7 +62,35 @@ var unmountBotPicker;
     if (area !== "local" || !Object.hasOwn(changes, TABS_KEY)) {
       return;
     }
-    acceptTabIds(changes[TABS_KEY].newValue);
+    // changes[TABS_KEY].newValue reaches a content script as an Xray
+    // wrapper, where Array.isArray reads false. The plain get does not.
+    browser.storage.local
+      .get(TABS_KEY)
+      .then(
+        function (stored) {
+          acceptTabIds(stored[TABS_KEY]);
+        },
+        function () {}
+      );
+  }
+
+  // tabs.js announces every tab change over postMessage, the way the roster
+  // travels. The payload is the order as a JSON string: Xray wrappers hide
+  // arrays that cross worlds as objects.
+  function onTabsMessage(event) {
+    if (event.origin !== location.origin || !event.data) {
+      return;
+    }
+    if (event.data.source !== "sidegrok-tabs-changed") {
+      return;
+    }
+    let order = null;
+    try {
+      order = JSON.parse(event.data.payload);
+    } catch (error) {
+      return;
+    }
+    acceptTabIds({ order: Array.isArray(order) ? order : [] });
   }
 
 
@@ -824,16 +859,18 @@ var unmountBotPicker;
       .get(TABS_KEY)
       .then(
         function (stored) {
-          acceptTabIds(stored[TABS_KEY]);
+          acceptTabIds(stored[TABS_KEY], true);
         },
         function () {}
       );
     browser.storage.onChanged.addListener(onTabsChanged);
+    window.addEventListener("message", onTabsMessage);
     paint();
   };
 
   unmountBotPicker = function () {
     browser.storage.onChanged.removeListener(onTabsChanged);
+    window.removeEventListener("message", onTabsMessage);
     tabbed = new Set();
     choice = null;
     menu = null;

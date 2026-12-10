@@ -15,7 +15,19 @@ var unmountTabs;
   let host = null;
   let style = null;
   let timer = 0;
+  // The generation of the tab set this document last wrote or applied.
+  // Reads can return a snapshot older than a write this document already
+  // made: a fresh install's storage is slow, and the re-read after a change
+  // event can echo one. Applying an older generation would drop tabs, so
+  // every saved set carries its generation, and stale ones are ignored.
+  let version = 0;
+  // Whether the mount-time read has resolved. Until it has, this document
+  // holds its opens and unpins in memory only: writing first would replace
+  // the saved set with a list that has not been read yet.
   let known = false;
+  // Tabs unpinned before that read resolved; the snapshot it returns is
+  // older than the unpin, and the merge must not bring them back.
+  let dropped = new Set();
   let order = [];
   let urls = {};
   let names = {};
@@ -25,6 +37,15 @@ var unmountTabs;
   // A closed tab whose bot page is still on screen. The auto-open rule
   // must not resurrect it while the leave is catching up.
   let suppressed = "";
+  // The chip a click is moving to. It highlights at once, before Grok's
+  // router paints the bot; the URL poll takes over once the move lands, and
+  // it clears a move that has not landed in time.
+  let pending = "";
+  let pendingSince = 0;
+
+  function activeId() {
+    return pending || currentBotId();
+  }
 
   function currentBotId() {
     const match = /^\/bot\/([^/?#]+)/i.exec(location.pathname);
@@ -102,10 +123,18 @@ var unmountTabs;
     return ids;
   }
 
+  // A wholesale replace, for storage change events. Only a newer
+  // generation applies: this document's own write comes back through the
+  // event too, and the re-read behind it can lag the write.
   function acceptTabs(value) {
     if (!value || typeof value !== "object") {
       return;
     }
+    const saved = typeof value.version === "number" ? value.version : 0;
+    if (saved <= version) {
+      return;
+    }
+    version = saved;
     order = idRows(value.order);
     urls = {};
     names = {};
@@ -119,10 +148,63 @@ var unmountTabs;
     }
   }
 
+  // The mount-time read can land after bots were already opened or closed
+  // in this document. Merge instead of replace: saved ids keep their order,
+  // ones opened here follow, ones unpinned here stay gone.
+  function mergeTabs(value) {
+    if (!value || typeof value !== "object") {
+      return;
+    }
+    const saved = typeof value.version === "number" ? value.version : 0;
+    if (saved > version) {
+      version = saved;
+    }
+    const merged = [];
+    for (const id of idRows(value.order)) {
+      if (!dropped.has(id)) {
+        merged.push(id);
+      }
+    }
+    for (const id of order) {
+      if (!merged.includes(id)) {
+        merged.push(id);
+      }
+    }
+    order = merged;
+    for (const id of order) {
+      if (value.urls && typeof value.urls[id] === "string" && !urls[id]) {
+        urls[id] = value.urls[id];
+      }
+      if (value.names && typeof value.names[id] === "string" && !names[id]) {
+        names[id] = value.names[id];
+      }
+    }
+  }
+
+  // The picker filters the menu by the open tabs. A message crosses the
+  // worlds cleanly; the storage change event does not (Xray wrappers).
+  function broadcastTabs() {
+    window.postMessage(
+      { source: "sidegrok-tabs-changed", payload: JSON.stringify(order) },
+      location.origin
+    );
+  }
+
   function saveTabs() {
+    version += 1;
+    broadcastTabs();
     browser.storage.local
-      .set({ [TABS_KEY]: { order: order, urls: urls, names: names } })
+      .set({ [TABS_KEY]: { order: order, urls: urls, names: names, version: version } })
       .catch(function () {});
+  }
+
+  // Opens and unpins before the read lands only change this document; the
+  // merge persists them once it does. The picker hears about either.
+  function persistTabs() {
+    broadcastTabs();
+    if (known) {
+      saveTabs();
+    }
   }
 
   // Closing the chip of the bot on screen would strand its thread without a
@@ -138,7 +220,10 @@ var unmountTabs;
     });
     delete urls[id];
     delete names[id];
-    saveTabs();
+    if (!known) {
+      dropped.add(id);
+    }
+    persistTabs();
     if (id === currentBotId()) {
       suppressed = id;
       if (next) {
@@ -147,16 +232,20 @@ var unmountTabs;
         window.postMessage({ source: "sidegrok-open-home" }, location.origin);
       }
     }
-    render(currentBotId());
+    render(activeId());
   }
 
   // A tab opens on the first visit. The saved URL is where that bot was last
   // seen; the thread itself is Grok's, so a plain /bot/<id> push resumes it.
   function trackPath() {
-    if (!known || !strip) {
+    if (!strip) {
       return;
     }
     readRosterNames();
+    // A move that never landed falls back to the chip the page still shows.
+    if (pending && currentBotId() !== pending && Date.now() - pendingSince > 2000) {
+      pending = "";
+    }
     const path = location.pathname + location.search;
     const id = currentBotId();
     if (id !== suppressed) {
@@ -170,10 +259,10 @@ var unmountTabs;
         if (rosterNames[id]) {
           names[id] = rosterNames[id];
         }
-        saveTabs();
+        persistTabs();
       }
     }
-    render(id);
+    render(activeId());
   }
 
   function signatureOf(active) {
@@ -207,6 +296,23 @@ var unmountTabs;
     }
   }
 
+  // The optimistic highlight on click. Unlike render, this must not rebuild
+  // the chips: that would detach the clicked button mid-dispatch and kill
+  // the click. The signature is kept in step so a later render stays a no-op.
+  function markActive(active) {
+    if (!strip) {
+      return;
+    }
+    lastSignature = signatureOf(active);
+    for (const chip of strip.children) {
+      chip.dataset.active = chip.dataset.id === active ? "true" : "false";
+    }
+    const current = strip.querySelector('[data-active="true"]');
+    if (current) {
+      current.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }
+
   function chip(id, active) {
     const name = nameOf(id);
     const box = document.createElement("div");
@@ -224,9 +330,13 @@ var unmountTabs;
     open.appendChild(label);
     // The same message the picker sends. navigate.js moves the page.
     open.addEventListener("click", function () {
-      if (currentBotId() !== id) {
-        window.postMessage({ source: "sidegrok-open-bot", id: id }, location.origin);
+      if (currentBotId() === id || pending === id) {
+        return;
       }
+      pending = id;
+      pendingSince = Date.now();
+      markActive(id);
+      window.postMessage({ source: "sidegrok-open-bot", id: id }, location.origin);
     });
     const close = document.createElement("button");
     close.type = "button";
@@ -256,6 +366,8 @@ var unmountTabs;
             urls: urls,
             names: names,
             active: currentBotId(),
+            known: known,
+            version: version,
           }),
         },
         location.origin
@@ -267,8 +379,17 @@ var unmountTabs;
     if (area !== "local" || !Object.hasOwn(changes, TABS_KEY)) {
       return;
     }
-    acceptTabs(changes[TABS_KEY].newValue);
-    render(currentBotId());
+    // changes[TABS_KEY].newValue reaches a content script as an Xray
+    // wrapper, where Array.isArray reads false. Re-read it instead.
+    browser.storage.local
+      .get(TABS_KEY)
+      .then(
+        function (stored) {
+          acceptTabs(stored[TABS_KEY]);
+          render(activeId());
+        },
+        function () {}
+      );
   }
 
   mountTabs = function (shadow) {
@@ -347,7 +468,9 @@ var unmountTabs;
       .get(TABS_KEY)
       .then(
         function (stored) {
-          acceptTabs(stored[TABS_KEY]);
+          mergeTabs(stored[TABS_KEY]);
+          dropped.clear();
+          saveTabs();
         },
         function () {}
       )
@@ -366,10 +489,14 @@ var unmountTabs;
     }
     window.removeEventListener("message", onMessage);
     browser.storage.onChanged.removeListener(onStorageChanged);
+    version = 0;
     known = false;
+    dropped.clear();
     lastPath = "";
     lastSignature = "";
     suppressed = "";
+    pending = "";
+    pendingSince = 0;
     if (strip) {
       strip.remove();
       strip = null;
