@@ -13,6 +13,12 @@
     }
   },
   "permissions": ["storage"],
+  "web_accessible_resources": [
+    {
+      "matches": ["https://grok.com/*", "https://www.grok.com/*"],
+      "resources": ["tabs.css"]
+    }
+  ],
   "options_ui": {
     "page": "preferences.html"
   },

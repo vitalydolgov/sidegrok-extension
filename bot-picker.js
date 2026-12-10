@@ -838,56 +838,22 @@ var unmountBotPicker;
     }
     const sheet = document.createElement("style");
     sheet.className = "tabs";
-    sheet.textContent = [
-      ".tabs {",
-      "  flex: 0 1 auto;",
-      "  min-width: 0;",
-      "  align-self: stretch;",
-      "  display: flex;",
-      "  align-items: center;",
-      "  gap: 4px;",
-      "  overflow-x: auto;",
-      "  overflow-y: hidden;",
-      "  scrollbar-width: none;",
-      "}",
-      ".chip {",
-      "  flex: 0 0 auto;",
-      "  display: flex;",
-      "  align-items: center;",
-      "  height: 28px;",
-      "  border-radius: 6px;",
-      "  background: transparent;",
-      "}",
-      ".chip:hover, .chip[data-active='true'] { background: var(--hover-background); }",
-      ".chip button {",
-      "  font: inherit;",
-      "  color: inherit;",
-      "  cursor: pointer;",
-      "  background: transparent;",
-      "  border: 0;",
-      "  outline: 0;",
-      "  height: 100%;",
-      "  display: flex;",
-      "  align-items: center;",
-      "}",
-      ".chip .open {",
-      "  padding: 0 4px 0 8px;",
-      "  max-width: 140px;",
-      "}",
-      ".chip .name {",
-      "  min-width: 0;",
-      "  overflow: hidden;",
-      "  text-overflow: ellipsis;",
-      "  white-space: nowrap;",
-      "}",
-      ".chip[data-active='true'] .name { font-weight: 600; }",
-      ".chip .close {",
-      "  padding: 0 6px 0 2px;",
-      "  color: var(--muted-text);",
-      "  font-size: 14px;",
-      "  line-height: 1;",
-      "}",
-    ].join("\n");
+    // The styles must live inside this closed shadow root, so a manifest
+    // CSS file (which only reaches the document) cannot style the strip.
+    // The file is fetched into the sheet instead: the shadow restyles
+    // itself once the text lands.
+    fetch(browser.runtime.getURL("tabs.css"))
+      .then(
+        function (response) {
+          return response.text();
+        }
+      )
+      .then(
+        function (text) {
+          sheet.textContent = text;
+        }
+      )
+      .catch(function () {});
     const row = document.createElement("div");
     row.className = "tabs";
     row.setAttribute("role", "tablist");
