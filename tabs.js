@@ -231,8 +231,8 @@ var unmountTabs;
     const close = document.createElement("button");
     close.type = "button";
     close.className = "close";
-    close.title = "Close tab";
-    close.setAttribute("aria-label", "Close " + name);
+    close.title = "Unpin bot";
+    close.setAttribute("aria-label", "Unpin " + name);
     close.textContent = "×";
     close.addEventListener("click", function () {
       closeTab(id);

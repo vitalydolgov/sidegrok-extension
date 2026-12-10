@@ -715,8 +715,8 @@ var unmountBotPicker;
     button.disabled = true;
     button.setAttribute("aria-haspopup", "listbox");
     button.setAttribute("aria-expanded", "false");
-    button.title = "Open a bot";
-    button.setAttribute("aria-label", "Open a bot");
+    button.title = "Pin a bot";
+    button.setAttribute("aria-label", "Pin a bot");
     button.append(plusIcon(), botIcon());
     button.addEventListener("click", function () {
       if (button.disabled || !roster.length) {
