@@ -1,4 +1,5 @@
-// The picker fills the bottom strip. It is not part of grok.com's header.
+// The bottom strip: the picker with the tab strip of open bots as its
+// subcomponent. None of it is part of grok.com's header.
 
 var mountBotPicker;
 var unmountBotPicker;
@@ -8,7 +9,6 @@ var unmountBotPicker;
   const BOOT_KEY = "sidegrok-restore";
 
   let choice = null;
-  let label = null;
   let menu = null;
   let rosterBox = null;
   let filterInput = null;
@@ -16,7 +16,6 @@ var unmountBotPicker;
   let host = null;
   let roster = [];
   let pinned = [];
-  let sections = [];
   let rosterKnown = false;
   // Rows the menu was built from. Search filters these, so a roster refresh
   // does not swap the list under an open menu.
@@ -24,7 +23,6 @@ var unmountBotPicker;
   let query = "";
   let navigating = false;
   let navWatch = 0;
-
   // Built as elements inside the picker shadow. An image file would not take
   // the shadow's currentColor and background color.
   function botIcon() {
@@ -59,17 +57,28 @@ var unmountBotPicker;
     svg.appendChild(eyes);
     return svg;
   }
-
-  function currentBotId() {
-    const match = location.pathname.match(/^\/bot\/([^/?#]+)/i);
-    return match ? decodeURIComponent(match[1]) : "";
+  // Lucide plus. The button opens the roster menu; the tabs carry bot names.
+  function plusIcon() {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("aria-hidden", "true");
+    for (const d of ["M12 5v14", "M5 12h14"]) {
+      const path = document.createElementNS(ns, "path");
+      path.setAttribute("d", d);
+      svg.appendChild(path);
+    }
+    return svg;
   }
 
   // The drawer restores a bot by loading /, then moving to the thread once
   // the roster is ready. Until that move, the path has no bot id. The hash
   // captured at the start of this document is the bot to select once the
-  // list exists. The name comes from that list, so the button stays on
-  // Loading... until it can be opened.
+  // list exists. The menu can only open once the list does.
   function pendingBotId() {
     const root = document.documentElement;
     if (root && root.dataset.sidegrokRestore) {
@@ -226,135 +235,62 @@ var unmountBotPicker;
     return ids;
   }
 
-  function sectionRows(value) {
-    if (!Array.isArray(value)) {
-      return [];
-    }
-    const rows = [];
-    const seen = new Set();
-    for (const section of value) {
-      if (!section || typeof section.id !== "string") {
-        continue;
-      }
-      const id = section.id.trim();
-      if (!id || id === "__agents__" || seen.has(id)) {
-        continue;
-      }
-      seen.add(id);
-      rows.push({
-        id: id,
-        name: typeof section.name === "string" ? section.name : "",
-        agentIds: idRows(section.agentIds),
-      });
-    }
-    return rows;
-  }
-
   function readRoster() {
     try {
       const parsed = JSON.parse(sessionStorage.getItem(ROSTER_KEY) || "null");
       if (Array.isArray(parsed)) {
-        return { bots: botRows(parsed), pinned: [], sections: [] };
+        return { bots: botRows(parsed), pinned: [] };
       }
       if (parsed && typeof parsed === "object") {
-        return {
-          bots: botRows(parsed.bots),
-          pinned: idRows(parsed.pinned),
-          sections: sectionRows(parsed.sections),
-        };
+        return { bots: botRows(parsed.bots), pinned: idRows(parsed.pinned) };
       }
     } catch (error) {}
-    return { bots: [], pinned: [], sections: [] };
+    return { bots: [], pinned: [] };
   }
 
   function writeRoster() {
     try {
       sessionStorage.setItem(
         ROSTER_KEY,
-        JSON.stringify({ bots: roster, pinned: pinned, sections: sections })
+        JSON.stringify({ bots: roster, pinned: pinned })
       );
     } catch (error) {}
   }
 
-  // Pinned bots are not repeated in their section. Bots left over are Unassigned.
-  // With no pins and no named sections the list stays flat.
+  // Pinned bots lead under their own heading, and a separator holds the
+  // rest of the list apart from them. With no pins there is nothing to
+  // divide, so the whole list is flat.
   function menuGroups() {
     const byId = new Map();
-    const order = [];
+    const listed = [];
     for (const bot of roster) {
       if (!bot || typeof bot.id !== "string" || typeof bot.name !== "string" || byId.has(bot.id)) {
         continue;
       }
+      if (tabs.has(bot.id)) {
+        continue;
+      }
       byId.set(bot.id, bot);
-      order.push(bot);
+      listed.push(bot);
     }
-    const used = new Set();
-    function take(ids) {
-      const bots = [];
-      for (const id of ids) {
-        if (used.has(id)) {
-          continue;
-        }
-        const bot = byId.get(id);
-        if (!bot) {
-          continue;
-        }
-        used.add(id);
-        bots.push(bot);
+    const pinnedBots = [];
+    for (const id of pinned) {
+      const bot = byId.get(id);
+      if (bot) {
+        pinnedBots.push(bot);
       }
-      return bots;
     }
-    const pinnedBots = take(pinned);
-    const named = [];
-    for (const section of sections) {
-      const bots = take(section.agentIds);
-      if (!bots.length) {
-        continue;
-      }
-      named.push({ title: section.name.trim() || "Untitled", bots: bots });
-    }
-    const rest = [];
-    for (const bot of order) {
-      if (used.has(bot.id)) {
-        continue;
-      }
-      rest.push(bot);
-    }
-    if (!pinnedBots.length && !named.length) {
+    const rest = listed.filter(function (bot) {
+      return !pinnedBots.includes(bot);
+    });
+    if (!pinnedBots.length) {
       return [{ title: "", bots: rest }];
     }
-    const groups = [];
-    if (pinnedBots.length) {
-      groups.push({ title: "Pinned", bots: pinnedBots });
-    }
-    for (const group of named) {
-      groups.push(group);
-    }
+    const groups = [{ title: "Pinned", bots: pinnedBots }];
     if (rest.length) {
-      groups.push({ title: "Unassigned", bots: rest });
+      groups.push({ title: "", bots: rest, after: "split" });
     }
     return groups;
-  }
-
-  // A name or Choose... means the menu can open. Keep Loading... until the
-  // roster has something to show, including while a bot is being restored.
-  function choiceText(active) {
-    for (const bot of roster) {
-      if (bot.id === active) {
-        return optionLabel(bot);
-      }
-    }
-    if (!roster.length) {
-      return rosterKnown ? "No bots" : "Loading...";
-    }
-    return "Choose...";
-  }
-
-  function showChoice(active) {
-    if (navigating || !label) {
-      return;
-    }
-    label.textContent = choiceText(active);
   }
 
   function groupSignature(groups) {
@@ -384,6 +320,10 @@ var unmountBotPicker;
     for (const group of groups) {
       const section = document.createElement("div");
       section.className = "section";
+      if (group.after === "split") {
+        const split = document.createElement("hr");
+        section.appendChild(split);
+      }
       if (group.title) {
         const heading = document.createElement("div");
         heading.className = "group";
@@ -437,10 +377,12 @@ var unmountBotPicker;
       return;
     }
     const active = activeBotId();
-    showChoice(active);
-    // An empty roster is still loading, or the account has no bots.
-    // Either way the menu has nothing to show, so the button stays shut.
-    choice.disabled = !roster.length;
+    // An empty roster is still loading, or the account has no bots. Bots with
+    // open tabs are chips already and are left out of the menu; when nothing
+    // is left to open, the button stays shut.
+    choice.disabled = !menuGroups().some(function (group) {
+      return group.bots.length > 0;
+    });
     if (!roster.length) {
       query = "";
       if (filterInput) {
@@ -465,24 +407,19 @@ var unmountBotPicker;
     presentFilter();
   }
 
-  function acceptBots(bots, settled, layout) {
+  function acceptBots(bots, settled, pins) {
     let next = botRows(bots);
     let nextPinned = pinned;
-    let nextSections = sections;
     if (!next.length) {
-      const cached = roster.length
-        ? { bots: roster, pinned: pinned, sections: sections }
-        : readRoster();
+      const cached = roster.length ? { bots: roster, pinned: pinned } : readRoster();
       if (cached.bots.length) {
         next = cached.bots;
-        if (!layout) {
+        if (pins === null) {
           nextPinned = cached.pinned;
-          nextSections = cached.sections;
         }
       } else if (settled) {
         roster = [];
         pinned = [];
-        sections = [];
         rosterKnown = true;
         paint();
         return;
@@ -490,20 +427,16 @@ var unmountBotPicker;
         paint();
         return;
       }
-    } else if (!layout && !rosterKnown) {
-      // The first fiber list has no layout. Take groups from the cache
+    } else if (pins === null && !rosterKnown) {
+      // The first fiber list carries no pins. Take them from the cache
       // before writeRoster replaces it.
-      const cached = readRoster();
-      nextPinned = cached.pinned;
-      nextSections = cached.sections;
+      nextPinned = readRoster().pinned;
     }
-    if (layout) {
-      nextPinned = idRows(layout.pinned);
-      nextSections = sectionRows(layout.sections);
+    if (pins !== null) {
+      nextPinned = idRows(pins);
     }
     roster = next;
     pinned = nextPinned;
-    sections = nextSections;
     rosterKnown = true;
     writeRoster();
     paint();
@@ -541,169 +474,374 @@ var unmountBotPicker;
     return null;
   }
 
+  // ---------------------------------------------------------------------
+  // The tab strip, a subcomponent of the picker: every open bot as a chip.
+
+  let strip = null;
+  let chipStyle = null;
+  let timer = 0;
+  // The tab list itself: order, saved urls and names, and all the storage
+  // rules (the read gate, the merge, the generation guard). Created fresh
+  // at mount, so unmount only drops the reference.
+  let tabs = null;
+  let rosterNames = {};
+  let lastPath = "";
+  let lastSignature = "";
+  // A closed tab whose bot page is still on screen. The auto-open rule
+  // must not resurrect it while the leave is catching up.
+  let suppressed = "";
+  // The chip a click is moving to. It highlights at once, before Grok's
+  // router paints the bot; the URL poll takes over once the move lands, and
+  // it clears a move that has not landed in time.
+  let pending = "";
+  let pendingSince = 0;
+
+  function activeId() {
+    return pending || currentBotId();
+  }
+
+  function currentBotId() {
+    const match = /^\/bot\/([^/?#]+)/i.exec(location.pathname);
+    if (!match) {
+      return "";
+    }
+    try {
+      return decodeURIComponent(match[1]);
+    } catch (error) {
+      return match[1];
+    }
+  }
+
+  function sidebarMarked() {
+    return document.documentElement.dataset.sidegrok === "sidebar";
+  }
+
+  // The strip needs bot names. The picker caches the roster in sessionStorage;
+  // it arrives as JSON because an Xray wrapper of the array looks empty.
+  let rosterRaw = "";
+
+  function readRosterNames() {
+    let raw = "";
+    try {
+      raw = sessionStorage.getItem(ROSTER_KEY) || "";
+    } catch (error) {
+      return;
+    }
+    if (raw === rosterRaw) {
+      return;
+    }
+    rosterRaw = raw;
+    let parsed = null;
+    try {
+      parsed = JSON.parse(raw || "null");
+    } catch (error) {
+      return;
+    }
+    if (!parsed || typeof parsed !== "object") {
+      return;
+    }
+    const bots = Array.isArray(parsed.bots) ? parsed.bots : parsed;
+    if (!Array.isArray(bots)) {
+      return;
+    }
+    const next = {};
+    for (const bot of bots) {
+      if (bot && typeof bot.id === "string" && typeof bot.name === "string") {
+        next[bot.id] = bot.name;
+      }
+    }
+    rosterNames = next;
+  }
+
+  function nameOf(state, id) {
+    if (typeof state.names[id] === "string" && state.names[id]) {
+      return state.names[id];
+    }
+    return rosterNames[id] || "…";
+  }
+
+  // Closing the chip of the bot on screen would strand its thread without a
+  // tab, and the next tick would add the chip right back. Leave instead: to
+  // the neighbouring tab, or the home page when it was the last one.
+  function closeTab(id) {
+    const ids = tabs.snapshot().order;
+    const at = ids.indexOf(id);
+    const left = at > 0 ? ids[at - 1] : "";
+    const right = at >= 0 && at + 1 < ids.length ? ids[at + 1] : "";
+    const next = left || right || "";
+    tabs.remove(id);
+    if (id === currentBotId()) {
+      suppressed = id;
+      if (next) {
+        window.postMessage({ source: "sidegrok-open-bot", id: next }, location.origin);
+      } else {
+        window.postMessage({ source: "sidegrok-open-home" }, location.origin);
+      }
+    }
+  }
+
+  // A tab opens on the first visit. The saved URL is where that bot was last
+  // seen; the thread itself is Grok's, so a plain /bot/<id> push resumes it.
+  function trackPath() {
+    if (!strip) {
+      return;
+    }
+    readRosterNames();
+    // A move that never landed falls back to the chip the page still shows.
+    if (pending && currentBotId() !== pending && Date.now() - pendingSince > 2000) {
+      pending = "";
+    }
+    const path = location.pathname + location.search;
+    const id = currentBotId();
+    if (id !== suppressed) {
+      suppressed = "";
+      if (id && sidebarMarked() && (path !== lastPath || !tabs.has(id))) {
+        lastPath = path;
+        tabs.add(id, location.origin + path, rosterNames[id] || "");
+      }
+    }
+    renderStrip(activeId());
+  }
+
+  function signatureOf(state, active) {
+    return (
+      active +
+      "\n" +
+      state.order
+        .map(function (id) {
+          return id + "\0" + nameOf(state, id) + "\0" + (state.urls[id] || "");
+        })
+        .join("\n")
+    );
+  }
+
+  function renderStrip(active) {
+    if (!strip) {
+      return;
+    }
+    const state = tabs.snapshot();
+    const signature = signatureOf(state, active);
+    if (signature === lastSignature) {
+      return;
+    }
+    lastSignature = signature;
+    strip.replaceChildren();
+    for (const id of state.order) {
+      strip.appendChild(chip(state, id, id === active));
+    }
+    const current = strip.querySelector('[data-active="true"]');
+    if (current) {
+      current.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }
+
+  // The optimistic highlight on click. Unlike render, this must not rebuild
+  // the chips: that would detach the clicked button mid-dispatch and kill
+  // the click. The signature is kept in step so a later render stays a no-op.
+  function markActive(active) {
+    if (!strip) {
+      return;
+    }
+    lastSignature = signatureOf(tabs.snapshot(), active);
+    for (const chip of strip.children) {
+      chip.dataset.active = chip.dataset.id === active ? "true" : "false";
+    }
+    const current = strip.querySelector('[data-active="true"]');
+    if (current) {
+      current.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }
+
+  function chip(state, id, active) {
+    const name = nameOf(state, id);
+    const box = document.createElement("div");
+    box.className = "chip";
+    box.dataset.id = id;
+    box.dataset.active = active ? "true" : "false";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "open";
+    open.title = name;
+    open.setAttribute("aria-label", "Open " + name);
+    const label = document.createElement("span");
+    label.className = "name";
+    label.textContent = name;
+    open.appendChild(label);
+    // The same message the picker sends. navigate.js moves the page.
+    open.addEventListener("click", function () {
+      if (currentBotId() === id || pending === id) {
+        return;
+      }
+      pending = id;
+      pendingSince = Date.now();
+      markActive(id);
+      window.postMessage({ source: "sidegrok-open-bot", id: id }, location.origin);
+    });
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "close";
+    close.title = "Unpin bot";
+    close.setAttribute("aria-label", "Unpin " + name);
+    close.textContent = "×";
+    close.addEventListener("click", function () {
+      closeTab(id);
+    });
+    box.append(open, close);
+    return box;
+  }
+
+  // The strip lives in a closed shadow root, so tests and the console ask
+  // for its state over postMessage, the way the rest of this extension talks.
+  function onMessage(event) {
+    if (event.origin !== location.origin || !event.data) {
+      return;
+    }
+    if (event.data.source === "sidegrok-tabs-query") {
+      const state = tabs.snapshot();
+      window.postMessage(
+        {
+          source: "sidegrok-tabs-state",
+          payload: JSON.stringify({
+            order: state.order,
+            urls: state.urls,
+            names: state.names,
+            active: currentBotId(),
+            known: state.known,
+            version: state.version,
+          }),
+        },
+        location.origin
+      );
+    }
+  }
+
+  function onStorageChanged(changes, area) {
+    if (area !== "local" || !Object.hasOwn(changes, TABS_KEY)) {
+      return;
+    }
+    // changes[TABS_KEY].newValue reaches a content script as an Xray
+    // wrapper, where Array.isArray reads false. Re-read it instead.
+    browser.storage.local
+      .get(TABS_KEY)
+      .then(
+        function (stored) {
+          tabs.applyStored(stored[TABS_KEY]);
+        },
+        function () {}
+      );
+  }
+
+  function mountStrip(shadow) {
+    const bar = shadow && shadow.querySelector(".bar");
+    if (!bar || strip) {
+      return;
+    }
+    const sheet = document.createElement("style");
+    sheet.className = "tabs";
+    // The styles must live inside this closed shadow root, so a manifest
+    // CSS file (which only reaches the document) cannot style the strip.
+    // The file is fetched into the sheet instead: the shadow restyles
+    // itself once the text lands.
+    fetch(browser.runtime.getURL("tabs.css"))
+      .then(
+        function (response) {
+          return response.text();
+        }
+      )
+      .then(
+        function (text) {
+          sheet.textContent = text;
+        }
+      )
+      .catch(function () {});
+    const row = document.createElement("div");
+    row.className = "tabs";
+    row.setAttribute("role", "tablist");
+    const picker = bar.querySelector(".slot");
+    if (picker) {
+      bar.insertBefore(row, picker);
+    } else {
+      bar.insertBefore(row, bar.firstChild);
+    }
+    shadow.appendChild(sheet);
+    strip = row;
+    chipStyle = sheet;
+    window.addEventListener("message", onMessage);
+    browser.storage.onChanged.addListener(onStorageChanged);
+    tabs = createTabsModel({ storage: browser.storage.local, key: TABS_KEY });
+    // Both views of the list hear every change: the chips re-render and the
+    // picker's menu re-filters.
+    tabs.onChange(function () {
+      paint();
+      renderStrip(activeId());
+    });
+    browser.storage.local
+      .get(TABS_KEY)
+      .then(
+        function (stored) {
+          tabs.restore(stored[TABS_KEY]);
+        },
+        function () {
+          tabs.markRead();
+        }
+      )
+      .finally(trackPath);
+    readRosterNames();
+    timer = setInterval(trackPath, 250);
+  }
+
+  function unmountStrip() {
+    if (timer) {
+      clearInterval(timer);
+      timer = 0;
+    }
+    window.removeEventListener("message", onMessage);
+    browser.storage.onChanged.removeListener(onStorageChanged);
+    tabs = null;
+    lastPath = "";
+    lastSignature = "";
+    suppressed = "";
+    pending = "";
+    pendingSince = 0;
+    if (strip) {
+      strip.remove();
+      strip = null;
+    }
+    if (chipStyle) {
+      chipStyle.remove();
+      chipStyle = null;
+    }
+  }
+
   mountBotPicker = function (shadow) {
     host = shadow.host;
     const style = document.createElement("style");
-    style.textContent = [
-      ".bar {",
-      "  position: relative;",
-      "  box-sizing: border-box;",
-      "  height: 100%;",
-      "  display: flex;",
-      "  align-items: center;",
-      "  gap: 4px;",
-      "  padding: 0 10px;",
-      "  background: var(--background);",
-      "  color: var(--text);",
-      '  font: 13px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;',
-      "  border-top: 1px solid var(--border);",
-      "}",
-      "button {",
-      "  font: inherit;",
-      "  color: inherit;",
-      "  cursor: pointer;",
-      "}",
-      "button.choice:disabled { cursor: default; }",
-      ".mark {",
-      "  flex: 0 0 auto;",
-      "  width: 16px;",
-      "  height: 16px;",
-      "  display: block;",
-      "}",
-      ".mark svg { width: 16px; height: 16px; display: block; }",
-      ".mark svg .body { fill: currentColor; }",
-      ".mark svg .eye { fill: var(--background); }",
-      ".slot {",
-      "  position: relative;",
-      "  flex: 0 0 120px;",
-      "  width: 120px;",
-      "  min-width: 0;",
-      "  align-self: stretch;",
-      "  display: flex;",
-      "  align-items: center;",
-      "}",
-      "button.choice {",
-      "  width: 100%;",
-      "  min-width: 0;",
-      "  height: 28px;",
-      "  padding: 0;",
-      "  display: flex;",
-      "  align-items: center;",
-      "  gap: 4px;",
-      "  overflow: hidden;",
-      "  background: transparent;",
-      "  border: 0;",
-      "  outline: 0;",
-      "  border-radius: 6px;",
-      "  text-align: left;",
-      "}",
-      "button.choice .name {",
-      "  min-width: 0;",
-      "  overflow: hidden;",
-      "  text-overflow: ellipsis;",
-      "  white-space: nowrap;",
-      "}",
-      ".menu {",
-      "  position: absolute;",
-      "  left: 10px;",
-      "  bottom: 100%;",
-      "  width: min(200px, calc(100% - 20px));",
-      "  box-sizing: border-box;",
-      "  display: flex;",
-      "  flex-direction: column;",
-      "  max-height: min(420px, calc(100dvh - 52px));",
-      "  overflow: hidden;",
-      "  background: var(--background);",
-      "  color: var(--text);",
-      '  font: 13px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;',
-      "  border: 1px solid var(--border);",
-      "  border-bottom: 0;",
-      "  border-radius: 10px 10px 0 0;",
-      "}",
-      "/* display:flex overrides the hidden attribute, which would leave the search showing. */",
-      ".menu[hidden] { display: none !important; }",
-      ".roster {",
-      "  flex: 1 1 auto;",
-      "  min-height: 0;",
-      "  display: flex;",
-      "  flex-direction: column;",
-      "  gap: 6px;",
-      "  overflow: auto;",
-      "  overscroll-behavior: contain;",
-      "  scrollbar-width: thin;",
-      "  scrollbar-color: var(--border) transparent;",
-      "  padding: 4px;",
-      "}",
-      ".roster[hidden], .section[hidden], .menu button[hidden], .empty[hidden] {",
-      "  display: none;",
-      "}",
-      ".empty {",
-      "  padding: 6px 12px;",
-      "  color: var(--muted-text);",
-      "}",
-      ".filter {",
-      "  flex: 0 0 auto;",
-      "  box-sizing: border-box;",
-      "  width: auto;",
-      "  min-width: 0;",
-      "  margin: 6px;",
-      "  padding: 6px 10px;",
-      "  appearance: none;",
-      "  background: var(--input-background);",
-      "  border: 1px solid var(--input-border);",
-      "  border-radius: 10px;",
-      "  color: var(--text);",
-      "  caret-color: var(--text);",
-      "  font: inherit;",
-      "  outline: 0;",
-      "}",
-      ".filter::placeholder { color: var(--muted-text); }",
-      ".section {",
-      "  display: flex;",
-      "  flex-direction: column;",
-      "}",
-      ".menu .group {",
-      "  padding: 6px 8px 2px;",
-      "  overflow: hidden;",
-      "  font-size: 11px;",
-      "  font-weight: 600;",
-      "  line-height: 1.2;",
-      "  letter-spacing: 0.04em;",
-      "  white-space: nowrap;",
-      "  text-overflow: ellipsis;",
-      "  color: var(--muted-text);",
-      "}",
-      ".menu button {",
-      "  display: block;",
-      "  width: 100%;",
-      "  padding: 6px 8px;",
-      "  overflow: hidden;",
-      "  white-space: nowrap;",
-      "  text-overflow: ellipsis;",
-      "  background: transparent;",
-      "  border: 0;",
-      "  border-radius: 6px;",
-      "  text-align: left;",
-      "}",
-      ".menu button:hover, .menu button[aria-selected='true'] { background: var(--hover-background); }",
-      ".menu button[aria-selected='true'] { font-weight: 600; }",
-    ].join("\n");
+    style.className = "picker";
+    // Same reason as the strip's sheet: the picker lives in a closed shadow
+    // root a manifest CSS file cannot reach, so the file is fetched in.
+    fetch(browser.runtime.getURL("bot-picker.css"))
+      .then(
+        function (response) {
+          return response.text();
+        }
+      )
+      .then(
+        function (text) {
+          style.textContent = text;
+        }
+      )
+      .catch(function () {});
     const bar = document.createElement("div");
     bar.className = "bar";
-    const mark = document.createElement("span");
-    mark.className = "mark";
-    mark.setAttribute("aria-hidden", "true");
-    mark.appendChild(botIcon());
-    const name = document.createElement("span");
-    name.className = "name";
-    name.textContent = "Loading...";
     const button = document.createElement("button");
     button.type = "button";
     button.className = "choice";
     button.disabled = true;
     button.setAttribute("aria-haspopup", "listbox");
     button.setAttribute("aria-expanded", "false");
-    button.append(mark, name);
+    button.title = "Pin a bot";
+    button.setAttribute("aria-label", "Pin a bot");
+    button.append(plusIcon(), botIcon());
     button.addEventListener("click", function () {
       if (button.disabled || !roster.length) {
         closeMenu();
@@ -793,7 +931,6 @@ var unmountBotPicker;
     bar.append(slot, list);
     shadow.append(style, bar);
     choice = button;
-    label = name;
     menu = list;
     rosterBox = bots;
     filterInput = filter;
@@ -803,16 +940,16 @@ var unmountBotPicker;
       if (cached.bots.length) {
         roster = cached.bots;
         pinned = cached.pinned;
-        sections = cached.sections;
         rosterKnown = true;
       }
     }
+    mountStrip(shadow);
     paint();
   };
 
   unmountBotPicker = function () {
+    unmountStrip();
     choice = null;
-    label = null;
     menu = null;
     rosterBox = null;
     filterInput = null;
@@ -856,9 +993,23 @@ var unmountBotPicker;
     if (!data) {
       return;
     }
-    const hasLayout = Array.isArray(data.pinned) || Array.isArray(data.sections);
-    acceptBots(data.bots, data.settled === true, hasLayout ? data : null);
+    // Without pins the roster message is only a fiber list; null keeps the
+    // cached pins instead of wiping them.
+    const pins = Array.isArray(data.pinned) ? data.pinned : null;
+    acceptBots(data.bots, data.settled === true, pins);
   });
+
+  // A closed shadow retargets every panel click to the host, so the menu
+  // cannot ask which part was hit. Only a hit on the menu or its button
+  // keeps it open; anywhere else in the strip hides it.
+  function insidePicker(x, y) {
+    const menuBox = menu.getBoundingClientRect();
+    if (x >= menuBox.left && x <= menuBox.right && y >= menuBox.top && y <= menuBox.bottom) {
+      return true;
+    }
+    const buttonBox = choice.getBoundingClientRect();
+    return x >= buttonBox.left && x <= buttonBox.right && y >= buttonBox.top && y <= buttonBox.bottom;
+  }
 
   document.addEventListener(
     "mousedown",
@@ -867,7 +1018,9 @@ var unmountBotPicker;
         return;
       }
       if (host && event.target === host) {
-        return;
+        if (insidePicker(event.clientX, event.clientY)) {
+          return;
+        }
       }
       closeMenu();
     },

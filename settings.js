@@ -4,6 +4,8 @@ var PANEL_URL_KEY = "panelUrl";
 var SHORTCUT_ENABLED_KEY = "shortcutEnabled";
 // Absent or false leaves the bottom panel visible.
 var HIDE_BOTTOM_PANEL_KEY = "hideBottomPanel";
+// Open bot tabs: { order: [botId...], urls: {botId: page}, names: {botId: name} }.
+var TABS_KEY = "botTabs";
 // Absent or any value other than false shows the weekly usage.
 var DISPLAY_USAGE_KEY = "displayUsage";
 

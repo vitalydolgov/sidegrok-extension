@@ -13,6 +13,12 @@
     }
   },
   "permissions": ["storage"],
+  "web_accessible_resources": [
+    {
+      "matches": ["https://grok.com/*", "https://www.grok.com/*"],
+      "resources": ["tabs.css", "bot-picker.css"]
+    }
+  ],
   "options_ui": {
     "page": "preferences.html"
   },
@@ -30,7 +36,7 @@
   "content_scripts": [
     {
       "matches": ["https://grok.com/*", "https://www.grok.com/*"],
-      "js": ["settings.js", "theme.js", "bot-picker.js", "fetch-usage.js", "usage.js", "panel.js"],
+      "js": ["settings.js", "theme.js", "tabs.js", "bot-picker.js", "fetch-usage.js", "usage.js", "panel.js"],
       "run_at": "document_start"
     },
     {
