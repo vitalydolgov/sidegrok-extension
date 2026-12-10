@@ -281,7 +281,7 @@ var unmountTabs;
     sheet.className = "tabs";
     sheet.textContent = [
       ".tabs {",
-      "  flex: 1 1 auto;",
+      "  flex: 0 1 auto;",
       "  min-width: 0;",
       "  align-self: stretch;",
       "  display: flex;",
