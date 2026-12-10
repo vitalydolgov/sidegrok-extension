@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.0 — 2026-12-11
+
+Bots now appear as tabs in the bottom panel.
+
+
 ## 1.6.0 — 2026-11-03
 
 The usage bar shows the remaining credit balance once the pool is used up.
