@@ -267,7 +267,7 @@ var unmountBotPicker;
       if (!bot || typeof bot.id !== "string" || typeof bot.name !== "string" || byId.has(bot.id)) {
         continue;
       }
-      if (tabModel.has(bot.id)) {
+      if (tabs.has(bot.id)) {
         continue;
       }
       byId.set(bot.id, bot);
@@ -483,7 +483,7 @@ var unmountBotPicker;
   // The tab list itself: order, saved urls and names, and all the storage
   // rules (the read gate, the merge, the generation guard). Created fresh
   // at mount, so unmount only drops the reference.
-  let tabModel = null;
+  let tabs = null;
   let rosterNames = {};
   let lastPath = "";
   let lastSignature = "";
@@ -564,12 +564,12 @@ var unmountBotPicker;
   // tab, and the next tick would add the chip right back. Leave instead: to
   // the neighbouring tab, or the home page when it was the last one.
   function closeTab(id) {
-    const ids = tabModel.snapshot().order;
+    const ids = tabs.snapshot().order;
     const at = ids.indexOf(id);
     const left = at > 0 ? ids[at - 1] : "";
     const right = at >= 0 && at + 1 < ids.length ? ids[at + 1] : "";
     const next = left || right || "";
-    tabModel.remove(id);
+    tabs.remove(id);
     if (id === currentBotId()) {
       suppressed = id;
       if (next) {
@@ -595,9 +595,9 @@ var unmountBotPicker;
     const id = currentBotId();
     if (id !== suppressed) {
       suppressed = "";
-      if (id && sidebarMarked() && (path !== lastPath || !tabModel.has(id))) {
+      if (id && sidebarMarked() && (path !== lastPath || !tabs.has(id))) {
         lastPath = path;
-        tabModel.add(id, location.origin + path, rosterNames[id] || "");
+        tabs.add(id, location.origin + path, rosterNames[id] || "");
       }
     }
     renderStrip(activeId());
@@ -619,7 +619,7 @@ var unmountBotPicker;
     if (!strip) {
       return;
     }
-    const state = tabModel.snapshot();
+    const state = tabs.snapshot();
     const signature = signatureOf(state, active);
     if (signature === lastSignature) {
       return;
@@ -642,7 +642,7 @@ var unmountBotPicker;
     if (!strip) {
       return;
     }
-    lastSignature = signatureOf(tabModel.snapshot(), active);
+    lastSignature = signatureOf(tabs.snapshot(), active);
     for (const chip of strip.children) {
       chip.dataset.active = chip.dataset.id === active ? "true" : "false";
     }
@@ -697,7 +697,7 @@ var unmountBotPicker;
       return;
     }
     if (event.data.source === "sidegrok-tabs-query") {
-      const state = tabModel.snapshot();
+      const state = tabs.snapshot();
       window.postMessage(
         {
           source: "sidegrok-tabs-state",
@@ -725,7 +725,7 @@ var unmountBotPicker;
       .get(TABS_KEY)
       .then(
         function (stored) {
-          tabModel.applyStored(stored[TABS_KEY]);
+          tabs.applyStored(stored[TABS_KEY]);
         },
         function () {}
       );
@@ -768,10 +768,10 @@ var unmountBotPicker;
     chipStyle = sheet;
     window.addEventListener("message", onMessage);
     browser.storage.onChanged.addListener(onStorageChanged);
-    tabModel = createTabsModel({ storage: browser.storage.local, key: TABS_KEY });
+    tabs = createTabsModel({ storage: browser.storage.local, key: TABS_KEY });
     // Both views of the list hear every change: the chips re-render and the
     // picker's menu re-filters.
-    tabModel.onChange(function () {
+    tabs.onChange(function () {
       paint();
       renderStrip(activeId());
     });
@@ -779,10 +779,10 @@ var unmountBotPicker;
       .get(TABS_KEY)
       .then(
         function (stored) {
-          tabModel.restore(stored[TABS_KEY]);
+          tabs.restore(stored[TABS_KEY]);
         },
         function () {
-          tabModel.markRead();
+          tabs.markRead();
         }
       )
       .finally(trackPath);
@@ -797,7 +797,7 @@ var unmountBotPicker;
     }
     window.removeEventListener("message", onMessage);
     browser.storage.onChanged.removeListener(onStorageChanged);
-    tabModel = null;
+    tabs = null;
     lastPath = "";
     lastSignature = "";
     suppressed = "";
