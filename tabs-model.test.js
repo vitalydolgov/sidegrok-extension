@@ -1,12 +1,12 @@
 // Plain-node tests for the tab list model: the storage rules that kept
 // eating tabs in the field (stale reads, pre-read opens and unpins, echo
-// writes). Run with: node tab-model.test.js
+// writes). Run with: node tabs-model.test.js
 
-var createTabModel;
+var createTabsModel;
 
 (function () {
   const fs = require("fs");
-  eval(fs.readFileSync("tab-model.js", "utf8"));
+  eval(fs.readFileSync("tabs-model.js", "utf8"));
 
   let failed = 0;
 
@@ -39,7 +39,7 @@ var createTabModel;
 
   // 1) A pre-read open is not written, but the merge keeps it.
   const s1 = fakeStorage();
-  const m1 = createTabModel({ storage: s1, key: "tabs" });
+  const m1 = createTabsModel({ storage: s1, key: "tabs" });
   m1.add("a", "https://grok.com/bot/a", "Alpha");
   check("pre-read add does not write", s1.writes.length === 0, s1.writes);
   m1.restore({ order: ["b"], urls: { b: "https://grok.com/bot/b" }, names: { b: "Beta" }, version: 5 });
@@ -50,10 +50,10 @@ var createTabModel;
 
   // 2) A pre-read unpin is not written and the merge must not resurrect it.
   const s2 = fakeStorage();
-  const m2 = createTabModel({ storage: s2, key: "tabs" });
+  const m2 = createTabsModel({ storage: s2, key: "tabs" });
   m2.restore({ order: ["x", "y", "z"], urls: {}, names: {}, version: 1 });
   const s3 = fakeStorage();
-  const m3 = createTabModel({ storage: s3, key: "tabs" });
+  const m3 = createTabsModel({ storage: s3, key: "tabs" });
   m3.remove("y");
   check("pre-read remove does not write", s3.writes.length === 0, s3.writes);
   m3.restore({ order: ["x", "y", "z"], urls: {}, names: {}, version: 1 });
@@ -61,7 +61,7 @@ var createTabModel;
 
   // 3) An echo of this document's own write changes nothing.
   const s4 = fakeStorage();
-  const m4 = createTabModel({ storage: s4, key: "tabs" });
+  const m4 = createTabsModel({ storage: s4, key: "tabs" });
   let heard = 0;
   m4.onChange(function () {
     heard += 1;
@@ -91,19 +91,19 @@ var createTabModel;
 
   // 7) A failed read still opens the gate.
   const s5 = fakeStorage();
-  const m5 = createTabModel({ storage: s5, key: "tabs" });
+  const m5 = createTabsModel({ storage: s5, key: "tabs" });
   m5.markRead();
   m5.add("a", "u", "A");
   check("markRead opens the write gate", savedSet(s5).order.join(",") === "a", savedSet(s5));
 
   // 8) Legacy storage without a generation still restores.
   const s6 = fakeStorage();
-  const m6 = createTabModel({ storage: s6, key: "tabs" });
+  const m6 = createTabsModel({ storage: s6, key: "tabs" });
   m6.restore({ order: ["legacy"] });
   check("legacy snapshot applies", m6.snapshot().order.join(",") === "legacy", m6.snapshot());
 
   if (failed) {
     process.exit(1);
   }
-  console.log("ALL TAB MODEL TESTS PASSED");
+  console.log("ALL TABS MODEL TESTS PASSED");
 })();

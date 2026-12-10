@@ -768,7 +768,7 @@ var unmountBotPicker;
     chipStyle = sheet;
     window.addEventListener("message", onMessage);
     browser.storage.onChanged.addListener(onStorageChanged);
-    tabModel = createTabModel({ storage: browser.storage.local, key: TABS_KEY });
+    tabModel = createTabsModel({ storage: browser.storage.local, key: TABS_KEY });
     // Both views of the list hear every change: the chips re-render and the
     // picker's menu re-filters.
     tabModel.onChange(function () {

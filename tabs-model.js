@@ -4,10 +4,10 @@
 // its views and hear every change through onChange. The storage is
 // injected, so the model runs in a plain node process for tests.
 
-var createTabModel;
+var createTabsModel;
 
 (function () {
-  createTabModel = function (options) {
+  createTabsModel = function (options) {
     const storage = options.storage;
     const key = options.key;
 
