@@ -883,6 +883,18 @@ var unmountBotPicker;
     acceptBots(data.bots, data.settled === true, hasLayout ? data : null);
   });
 
+  // A closed shadow retargets every panel click to the host, so the menu
+  // cannot ask which part was hit. Only a hit on the menu or its button
+  // keeps it open; anywhere else in the strip hides it.
+  function insidePicker(x, y) {
+    const menuBox = menu.getBoundingClientRect();
+    if (x >= menuBox.left && x <= menuBox.right && y >= menuBox.top && y <= menuBox.bottom) {
+      return true;
+    }
+    const buttonBox = choice.getBoundingClientRect();
+    return x >= buttonBox.left && x <= buttonBox.right && y >= buttonBox.top && y <= buttonBox.bottom;
+  }
+
   document.addEventListener(
     "mousedown",
     function (event) {
@@ -890,7 +902,9 @@ var unmountBotPicker;
         return;
       }
       if (host && event.target === host) {
-        return;
+        if (insidePicker(event.clientX, event.clientY)) {
+          return;
+        }
       }
       closeMenu();
     },
