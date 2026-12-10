@@ -362,6 +362,23 @@
     open("/bot/" + encodeURIComponent(data.id));
   });
 
+  // The last bot tab closing leaves for the home page instead of stranding
+  // the bot thread. Same sidebar-only rule as sidegrok-open-bot.
+  window.addEventListener("message", function (event) {
+    if (event.origin !== location.origin) {
+      return;
+    }
+    const data = event.data;
+    if (!data || data.source !== "sidegrok-open-home") {
+      return;
+    }
+    const root = document.documentElement;
+    if (!root || root.dataset.sidegrok !== "sidebar") {
+      return;
+    }
+    open("/");
+  });
+
   const bootId = bootIdFromLocation();
   if (bootId) {
     startRestore(bootId);

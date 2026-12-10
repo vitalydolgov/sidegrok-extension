@@ -22,6 +22,9 @@ var unmountTabs;
   let rosterNames = {};
   let lastPath = "";
   let lastSignature = "";
+  // A closed tab whose bot page is still on screen. The auto-open rule
+  // must not resurrect it while the leave is catching up.
+  let suppressed = "";
 
   function currentBotId() {
     const match = /^\/bot\/([^/?#]+)/i.exec(location.pathname);
@@ -122,13 +125,28 @@ var unmountTabs;
       .catch(function () {});
   }
 
+  // Closing the chip of the bot on screen would strand its thread without a
+  // tab, and the next tick would add the chip right back. Leave instead: to
+  // the neighbouring tab, or the home page when it was the last one.
   function closeTab(id) {
+    const at = order.indexOf(id);
+    const left = at > 0 ? order[at - 1] : "";
+    const right = at >= 0 && at + 1 < order.length ? order[at + 1] : "";
+    const next = left || right || "";
     order = order.filter(function (kept) {
       return kept !== id;
     });
     delete urls[id];
     delete names[id];
     saveTabs();
+    if (id === currentBotId()) {
+      suppressed = id;
+      if (next) {
+        window.postMessage({ source: "sidegrok-open-bot", id: next }, location.origin);
+      } else {
+        window.postMessage({ source: "sidegrok-open-home" }, location.origin);
+      }
+    }
     render(currentBotId());
   }
 
@@ -141,16 +159,19 @@ var unmountTabs;
     readRosterNames();
     const path = location.pathname + location.search;
     const id = currentBotId();
-    if (id && sidebarMarked() && (path !== lastPath || !order.includes(id))) {
-      lastPath = path;
-      if (!order.includes(id)) {
-        order.push(id);
+    if (id !== suppressed) {
+      suppressed = "";
+      if (id && sidebarMarked() && (path !== lastPath || !order.includes(id))) {
+        lastPath = path;
+        if (!order.includes(id)) {
+          order.push(id);
+        }
+        urls[id] = location.origin + path;
+        if (rosterNames[id]) {
+          names[id] = rosterNames[id];
+        }
+        saveTabs();
       }
-      urls[id] = location.origin + path;
-      if (rosterNames[id]) {
-        names[id] = rosterNames[id];
-      }
-      saveTabs();
     }
     render(id);
   }
@@ -348,6 +369,7 @@ var unmountTabs;
     known = false;
     lastPath = "";
     lastSignature = "";
+    suppressed = "";
     if (strip) {
       strip.remove();
       strip = null;
