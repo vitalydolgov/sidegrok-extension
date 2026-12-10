@@ -15,7 +15,6 @@ var unmountBotPicker;
   let host = null;
   let roster = [];
   let pinned = [];
-  let sections = [];
   let rosterKnown = false;
   // Rows the menu was built from. Search filters these, so a roster refresh
   // does not swap the list under an open menu.
@@ -311,58 +310,31 @@ var unmountBotPicker;
     return ids;
   }
 
-  function sectionRows(value) {
-    if (!Array.isArray(value)) {
-      return [];
-    }
-    const rows = [];
-    const seen = new Set();
-    for (const section of value) {
-      if (!section || typeof section.id !== "string") {
-        continue;
-      }
-      const id = section.id.trim();
-      if (!id || id === "__agents__" || seen.has(id)) {
-        continue;
-      }
-      seen.add(id);
-      rows.push({
-        id: id,
-        name: typeof section.name === "string" ? section.name : "",
-        agentIds: idRows(section.agentIds),
-      });
-    }
-    return rows;
-  }
-
   function readRoster() {
     try {
       const parsed = JSON.parse(sessionStorage.getItem(ROSTER_KEY) || "null");
       if (Array.isArray(parsed)) {
-        return { bots: botRows(parsed), pinned: [], sections: [] };
+        return { bots: botRows(parsed), pinned: [] };
       }
       if (parsed && typeof parsed === "object") {
-        return {
-          bots: botRows(parsed.bots),
-          pinned: idRows(parsed.pinned),
-          sections: sectionRows(parsed.sections),
-        };
+        return { bots: botRows(parsed.bots), pinned: idRows(parsed.pinned) };
       }
     } catch (error) {}
-    return { bots: [], pinned: [], sections: [] };
+    return { bots: [], pinned: [] };
   }
 
   function writeRoster() {
     try {
       sessionStorage.setItem(
         ROSTER_KEY,
-        JSON.stringify({ bots: roster, pinned: pinned, sections: sections })
+        JSON.stringify({ bots: roster, pinned: pinned })
       );
     } catch (error) {}
   }
 
-  // Pinned bots are not repeated in their section. Bots left over are Unassigned.
-  // With no pins and no named sections the list stays flat.
+  // Pinned bots lead under their own heading, and a separator holds the
+  // rest of the list apart from them. With no pins there is nothing to
+  // divide, so the whole list is flat.
   function menuGroups() {
     const byId = new Map();
     const order = [];
@@ -376,50 +348,22 @@ var unmountBotPicker;
       byId.set(bot.id, bot);
       order.push(bot);
     }
-    const used = new Set();
-    function take(ids) {
-      const bots = [];
-      for (const id of ids) {
-        if (used.has(id)) {
-          continue;
-        }
-        const bot = byId.get(id);
-        if (!bot) {
-          continue;
-        }
-        used.add(id);
-        bots.push(bot);
+    const pinnedBots = [];
+    for (const id of pinned) {
+      const bot = byId.get(id);
+      if (bot) {
+        pinnedBots.push(bot);
       }
-      return bots;
     }
-    const pinnedBots = take(pinned);
-    const named = [];
-    for (const section of sections) {
-      const bots = take(section.agentIds);
-      if (!bots.length) {
-        continue;
-      }
-      named.push({ title: section.name.trim() || "Untitled", bots: bots });
-    }
-    const rest = [];
-    for (const bot of order) {
-      if (used.has(bot.id)) {
-        continue;
-      }
-      rest.push(bot);
-    }
-    if (!pinnedBots.length && !named.length) {
+    const rest = order.filter(function (bot) {
+      return !pinnedBots.includes(bot);
+    });
+    if (!pinnedBots.length) {
       return [{ title: "", bots: rest }];
     }
-    const groups = [];
-    if (pinnedBots.length) {
-      groups.push({ title: "Pinned", bots: pinnedBots });
-    }
-    for (const group of named) {
-      groups.push(group);
-    }
+    const groups = [{ title: "Pinned", bots: pinnedBots }];
     if (rest.length) {
-      groups.push({ title: "Unassigned", bots: rest });
+      groups.push({ title: "", bots: rest, after: "split" });
     }
     return groups;
   }
@@ -451,6 +395,10 @@ var unmountBotPicker;
     for (const group of groups) {
       const section = document.createElement("div");
       section.className = "section";
+      if (group.after === "split") {
+        const split = document.createElement("hr");
+        section.appendChild(split);
+      }
       if (group.title) {
         const heading = document.createElement("div");
         heading.className = "group";
@@ -534,24 +482,19 @@ var unmountBotPicker;
     presentFilter();
   }
 
-  function acceptBots(bots, settled, layout) {
+  function acceptBots(bots, settled, pins) {
     let next = botRows(bots);
     let nextPinned = pinned;
-    let nextSections = sections;
     if (!next.length) {
-      const cached = roster.length
-        ? { bots: roster, pinned: pinned, sections: sections }
-        : readRoster();
+      const cached = roster.length ? { bots: roster, pinned: pinned } : readRoster();
       if (cached.bots.length) {
         next = cached.bots;
-        if (!layout) {
+        if (pins === null) {
           nextPinned = cached.pinned;
-          nextSections = cached.sections;
         }
       } else if (settled) {
         roster = [];
         pinned = [];
-        sections = [];
         rosterKnown = true;
         paint();
         return;
@@ -559,20 +502,16 @@ var unmountBotPicker;
         paint();
         return;
       }
-    } else if (!layout && !rosterKnown) {
-      // The first fiber list has no layout. Take groups from the cache
+    } else if (pins === null && !rosterKnown) {
+      // The first fiber list carries no pins. Take them from the cache
       // before writeRoster replaces it.
-      const cached = readRoster();
-      nextPinned = cached.pinned;
-      nextSections = cached.sections;
+      nextPinned = readRoster().pinned;
     }
-    if (layout) {
-      nextPinned = idRows(layout.pinned);
-      nextSections = sectionRows(layout.sections);
+    if (pins !== null) {
+      nextPinned = idRows(pins);
     }
     roster = next;
     pinned = nextPinned;
-    sections = nextSections;
     rosterKnown = true;
     writeRoster();
     paint();
@@ -727,6 +666,11 @@ var unmountBotPicker;
       "  text-overflow: ellipsis;",
       "  color: var(--muted-text);",
       "}",
+      ".menu hr {",
+      "  border: 0;",
+      "  border-top: 1px solid var(--border);",
+      "  margin: 4px 0;",
+      "}",
       ".menu button {",
       "  display: block;",
       "  width: 100%;",
@@ -851,7 +795,6 @@ var unmountBotPicker;
       if (cached.bots.length) {
         roster = cached.bots;
         pinned = cached.pinned;
-        sections = cached.sections;
         rosterKnown = true;
       }
     }
@@ -916,8 +859,10 @@ var unmountBotPicker;
     if (!data) {
       return;
     }
-    const hasLayout = Array.isArray(data.pinned) || Array.isArray(data.sections);
-    acceptBots(data.bots, data.settled === true, hasLayout ? data : null);
+    // Without pins the roster message is only a fiber list; null keeps the
+    // cached pins instead of wiping them.
+    const pins = Array.isArray(data.pinned) ? data.pinned : null;
+    acceptBots(data.bots, data.settled === true, pins);
   });
 
   // A closed shadow retargets every panel click to the host, so the menu
