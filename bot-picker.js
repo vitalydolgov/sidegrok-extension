@@ -267,7 +267,7 @@ var unmountBotPicker;
       if (!bot || typeof bot.id !== "string" || typeof bot.name !== "string" || byId.has(bot.id)) {
         continue;
       }
-      if (order.includes(bot.id)) {
+      if (tabModel.has(bot.id)) {
         continue;
       }
       byId.set(bot.id, bot);
@@ -480,22 +480,10 @@ var unmountBotPicker;
   let strip = null;
   let chipStyle = null;
   let timer = 0;
-  // The generation of the tab set this document last wrote or applied.
-  // Reads can return a snapshot older than a write this document already
-  // made: a fresh install's storage is slow, and the re-read after a change
-  // event can echo one. Applying an older generation would drop tabs, so
-  // every saved set carries its generation, and stale ones are ignored.
-  let version = 0;
-  // Whether the mount-time read has resolved. Until it has, this document
-  // holds its opens and unpins in memory only: writing first would replace
-  // the saved set with a list that has not been read yet.
-  let known = false;
-  // Tabs unpinned before that read resolved; the snapshot it returns is
-  // older than the unpin, and the merge must not bring them back.
-  let dropped = new Set();
-  let order = [];
-  let urls = {};
-  let names = {};
+  // The tab list itself: order, saved urls and names, and all the storage
+  // rules (the read gate, the merge, the generation guard). Created fresh
+  // at mount, so unmount only drops the reference.
+  let tabModel = null;
   let rosterNames = {};
   let lastPath = "";
   let lastSignature = "";
@@ -565,104 +553,23 @@ var unmountBotPicker;
     rosterNames = next;
   }
 
-  function nameOf(id) {
-    if (typeof names[id] === "string" && names[id]) {
-      return names[id];
+  function nameOf(state, id) {
+    if (typeof state.names[id] === "string" && state.names[id]) {
+      return state.names[id];
     }
     return rosterNames[id] || "…";
-  }
-
-  // A wholesale replace, for storage change events. Only a newer
-  // generation applies: this document's own write comes back through the
-  // event too, and the re-read behind it can lag the write.
-  function acceptTabs(value) {
-    if (!value || typeof value !== "object") {
-      return;
-    }
-    const saved = typeof value.version === "number" ? value.version : 0;
-    if (saved <= version) {
-      return;
-    }
-    version = saved;
-    order = idRows(value.order);
-    urls = {};
-    names = {};
-    for (const id of order) {
-      if (value.urls && typeof value.urls[id] === "string") {
-        urls[id] = value.urls[id];
-      }
-      if (value.names && typeof value.names[id] === "string") {
-        names[id] = value.names[id];
-      }
-    }
-  }
-
-  // The mount-time read can land after bots were already opened or closed
-  // in this document. Merge instead of replace: saved ids keep their order,
-  // ones opened here follow, ones unpinned here stay gone.
-  function mergeTabs(value) {
-    if (!value || typeof value !== "object") {
-      return;
-    }
-    const saved = typeof value.version === "number" ? value.version : 0;
-    if (saved > version) {
-      version = saved;
-    }
-    const merged = [];
-    for (const id of idRows(value.order)) {
-      if (!dropped.has(id)) {
-        merged.push(id);
-      }
-    }
-    for (const id of order) {
-      if (!merged.includes(id)) {
-        merged.push(id);
-      }
-    }
-    order = merged;
-    for (const id of order) {
-      if (value.urls && typeof value.urls[id] === "string" && !urls[id]) {
-        urls[id] = value.urls[id];
-      }
-      if (value.names && typeof value.names[id] === "string" && !names[id]) {
-        names[id] = value.names[id];
-      }
-    }
-  }
-
-  function saveTabs() {
-    version += 1;
-    browser.storage.local
-      .set({ [TABS_KEY]: { order: order, urls: urls, names: names, version: version } })
-      .catch(function () {});
-  }
-
-  // Opens and unpins before the read lands only change this document; the
-  // merge persists them once it does. The picker hears about either.
-  function persistTabs() {
-    paint();
-    if (known) {
-      saveTabs();
-    }
   }
 
   // Closing the chip of the bot on screen would strand its thread without a
   // tab, and the next tick would add the chip right back. Leave instead: to
   // the neighbouring tab, or the home page when it was the last one.
   function closeTab(id) {
-    const at = order.indexOf(id);
-    const left = at > 0 ? order[at - 1] : "";
-    const right = at >= 0 && at + 1 < order.length ? order[at + 1] : "";
+    const ids = tabModel.snapshot().order;
+    const at = ids.indexOf(id);
+    const left = at > 0 ? ids[at - 1] : "";
+    const right = at >= 0 && at + 1 < ids.length ? ids[at + 1] : "";
     const next = left || right || "";
-    order = order.filter(function (kept) {
-      return kept !== id;
-    });
-    delete urls[id];
-    delete names[id];
-    if (!known) {
-      dropped.add(id);
-    }
-    persistTabs();
+    tabModel.remove(id);
     if (id === currentBotId()) {
       suppressed = id;
       if (next) {
@@ -671,7 +578,6 @@ var unmountBotPicker;
         window.postMessage({ source: "sidegrok-open-home" }, location.origin);
       }
     }
-    renderStrip(activeId());
   }
 
   // A tab opens on the first visit. The saved URL is where that bot was last
@@ -689,28 +595,21 @@ var unmountBotPicker;
     const id = currentBotId();
     if (id !== suppressed) {
       suppressed = "";
-      if (id && sidebarMarked() && (path !== lastPath || !order.includes(id))) {
+      if (id && sidebarMarked() && (path !== lastPath || !tabModel.has(id))) {
         lastPath = path;
-        if (!order.includes(id)) {
-          order.push(id);
-        }
-        urls[id] = location.origin + path;
-        if (rosterNames[id]) {
-          names[id] = rosterNames[id];
-        }
-        persistTabs();
+        tabModel.add(id, location.origin + path, rosterNames[id] || "");
       }
     }
     renderStrip(activeId());
   }
 
-  function signatureOf(active) {
+  function signatureOf(state, active) {
     return (
       active +
       "\n" +
-      order
+      state.order
         .map(function (id) {
-          return id + "\0" + nameOf(id) + "\0" + (urls[id] || "");
+          return id + "\0" + nameOf(state, id) + "\0" + (state.urls[id] || "");
         })
         .join("\n")
     );
@@ -720,14 +619,15 @@ var unmountBotPicker;
     if (!strip) {
       return;
     }
-    const signature = signatureOf(active);
+    const state = tabModel.snapshot();
+    const signature = signatureOf(state, active);
     if (signature === lastSignature) {
       return;
     }
     lastSignature = signature;
     strip.replaceChildren();
-    for (const id of order) {
-      strip.appendChild(chip(id, id === active));
+    for (const id of state.order) {
+      strip.appendChild(chip(state, id, id === active));
     }
     const current = strip.querySelector('[data-active="true"]');
     if (current) {
@@ -742,7 +642,7 @@ var unmountBotPicker;
     if (!strip) {
       return;
     }
-    lastSignature = signatureOf(active);
+    lastSignature = signatureOf(tabModel.snapshot(), active);
     for (const chip of strip.children) {
       chip.dataset.active = chip.dataset.id === active ? "true" : "false";
     }
@@ -752,8 +652,8 @@ var unmountBotPicker;
     }
   }
 
-  function chip(id, active) {
-    const name = nameOf(id);
+  function chip(state, id, active) {
+    const name = nameOf(state, id);
     const box = document.createElement("div");
     box.className = "chip";
     box.dataset.id = id;
@@ -797,16 +697,17 @@ var unmountBotPicker;
       return;
     }
     if (event.data.source === "sidegrok-tabs-query") {
+      const state = tabModel.snapshot();
       window.postMessage(
         {
           source: "sidegrok-tabs-state",
           payload: JSON.stringify({
-            order: order,
-            urls: urls,
-            names: names,
+            order: state.order,
+            urls: state.urls,
+            names: state.names,
             active: currentBotId(),
-            known: known,
-            version: version,
+            known: state.known,
+            version: state.version,
           }),
         },
         location.origin
@@ -824,8 +725,7 @@ var unmountBotPicker;
       .get(TABS_KEY)
       .then(
         function (stored) {
-          acceptTabs(stored[TABS_KEY]);
-          renderStrip(activeId());
+          tabModel.applyStored(stored[TABS_KEY]);
         },
         function () {}
       );
@@ -868,21 +768,24 @@ var unmountBotPicker;
     chipStyle = sheet;
     window.addEventListener("message", onMessage);
     browser.storage.onChanged.addListener(onStorageChanged);
+    tabModel = createTabModel({ storage: browser.storage.local, key: TABS_KEY });
+    // Both views of the list hear every change: the chips re-render and the
+    // picker's menu re-filters.
+    tabModel.onChange(function () {
+      paint();
+      renderStrip(activeId());
+    });
     browser.storage.local
       .get(TABS_KEY)
       .then(
         function (stored) {
-          mergeTabs(stored[TABS_KEY]);
-          dropped.clear();
-          saveTabs();
-          paint();
+          tabModel.restore(stored[TABS_KEY]);
         },
-        function () {}
+        function () {
+          tabModel.markRead();
+        }
       )
-      .finally(function () {
-        known = true;
-        trackPath();
-      });
+      .finally(trackPath);
     readRosterNames();
     timer = setInterval(trackPath, 250);
   }
@@ -894,9 +797,7 @@ var unmountBotPicker;
     }
     window.removeEventListener("message", onMessage);
     browser.storage.onChanged.removeListener(onStorageChanged);
-    version = 0;
-    known = false;
-    dropped.clear();
+    tabModel = null;
     lastPath = "";
     lastSignature = "";
     suppressed = "";
