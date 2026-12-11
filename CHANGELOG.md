@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.1 — 2026-12-11
+
+The bottom panel no longer flashes unstyled tabs when it opens.
+
 ## 1.7.0 — 2026-12-11
 
 Bots now appear as tabs in the bottom panel.
