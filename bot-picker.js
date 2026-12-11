@@ -731,18 +731,13 @@ var unmountBotPicker;
       );
   }
 
-  function mountStrip(shadow) {
-    const bar = shadow && shadow.querySelector(".bar");
-    if (!bar || strip) {
-      return;
-    }
-    const sheet = document.createElement("style");
-    sheet.className = "tabs";
-    // The styles must live inside this closed shadow root, so a manifest
-    // CSS file (which only reaches the document) cannot style the strip.
-    // The file is fetched into the sheet instead: the shadow restyles
-    // itself once the text lands.
-    fetch(browser.runtime.getURL("tabs.css"))
+  // The styles must live inside this closed shadow root, so a manifest
+  // CSS file (which only reaches the document) cannot style the panel.
+  // The files are fetched into the sheets instead. The fetch is async, so
+  // the caller keeps the bar hidden until the text lands; a failed fetch
+  // still settles, and an unstyled bar beats an invisible one.
+  function loadSheet(sheet, file) {
+    return fetch(browser.runtime.getURL(file))
       .then(
         function (response) {
           return response.text();
@@ -754,6 +749,16 @@ var unmountBotPicker;
         }
       )
       .catch(function () {});
+  }
+
+  function mountStrip(shadow) {
+    const bar = shadow && shadow.querySelector(".bar");
+    if (!bar || strip) {
+      return null;
+    }
+    const sheet = document.createElement("style");
+    sheet.className = "tabs";
+    const styled = loadSheet(sheet, "tabs.css");
     const row = document.createElement("div");
     row.className = "tabs";
     row.setAttribute("role", "tablist");
@@ -788,6 +793,7 @@ var unmountBotPicker;
       .finally(trackPath);
     readRosterNames();
     timer = setInterval(trackPath, 250);
+    return styled;
   }
 
   function unmountStrip() {
@@ -817,22 +823,12 @@ var unmountBotPicker;
     host = shadow.host;
     const style = document.createElement("style");
     style.className = "picker";
-    // Same reason as the strip's sheet: the picker lives in a closed shadow
-    // root a manifest CSS file cannot reach, so the file is fetched in.
-    fetch(browser.runtime.getURL("bot-picker.css"))
-      .then(
-        function (response) {
-          return response.text();
-        }
-      )
-      .then(
-        function (text) {
-          style.textContent = text;
-        }
-      )
-      .catch(function () {});
+    const styled = loadSheet(style, "bot-picker.css");
     const bar = document.createElement("div");
     bar.className = "bar";
+    // The sheets land a frame or two later; an unstyled bar would flash
+    // its content first, so nothing shows until both are in.
+    bar.style.visibility = "hidden";
     const button = document.createElement("button");
     button.type = "button";
     button.className = "choice";
@@ -943,7 +939,10 @@ var unmountBotPicker;
         rosterKnown = true;
       }
     }
-    mountStrip(shadow);
+    const stripStyled = mountStrip(shadow);
+    Promise.all([styled, stripStyled]).finally(function () {
+      bar.style.visibility = "";
+    });
     paint();
   };
 
